@@ -210,9 +210,9 @@ deprecation cycle. Nothing stated here is relaxed by reaching 1.0.
 
 ## Summary
 
-- commands: 269 stable, 22 experimental, 60 development
+- commands: 269 stable, 22 experimental, 63 development
 - global flags (accepted on every command): 11
-- entries below (commands + flags): 1157
+- entries below (commands + flags): 1169
 
 ## Surface
 
@@ -1013,6 +1013,18 @@ get workflows                                     stable
 history                                           stable
 history dashboard                                 stable
 history document                                  stable
+history feature-management                        development  (opt-in key: feature-management)
+  --project                                       development
+history feature-management feature                development
+  --limit                                         development
+  --since                                         development
+  --stage                                         development
+  --until                                         development
+history feature-management project                development
+  --limit                                         development
+  --since                                         development
+  --stage                                         development
+  --until                                         development
 history notebook                                  stable
 history workflow                                  stable
 inspect                                           stable
