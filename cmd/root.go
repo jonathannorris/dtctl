@@ -388,6 +388,14 @@ func enhanceFlagError(cmd *cobra.Command, err error) error {
 
 	// Handle unknown flag errors
 	if strings.Contains(errStr, "unknown flag") || strings.Contains(errStr, "unknown shorthand flag") {
+		// A group stops parsing at the first flag it lacks, which usually
+		// belongs to the resource the caller meant: `enable fm feature X -s
+		// dev` is a wrong resource name, not a wrong flag. pflag has already
+		// collected the positionals before the flag, so the resource the
+		// group could not find is the better answer.
+		if cmd.HasParent() && cmd.HasAvailableSubCommands() && len(cmd.Flags().Args()) > 0 {
+			return requireSubcommand(cmd, cmd.Flags().Args())
+		}
 		if name := suggest.UnknownFlagName(errStr); name != "" {
 			if fe := adviseFlag(cmd, name); fe != nil {
 				return fe
@@ -428,7 +436,7 @@ func adviseFlag(cmd *cobra.Command, flag string) *suggest.FlagError {
 	case flag == "dry-run":
 		return &suggest.FlagError{Flag: flag, Message: dryRunUnavailableMessage(cmd)}
 	}
-	return nil
+	return fmAdviseFlag(cmd, flag)
 }
 
 // verbSynonyms maps verbs agents guess from other CLIs to the dtctl verb that
@@ -558,6 +566,15 @@ func applySurface(root *cobra.Command, args []string, devEnabled map[string]bool
 // into dtctl's typed ones, so they carry suggestions and the usage exit code.
 // Execute and Parse share it, so both report a command line the same way.
 func classifyCommandLineError(root *cobra.Command, err error, devSignpost bool) error {
+	// A resource type that names a disabled development command: explained
+	// on the same terms as an unknown development command.
+	var devResource *developmentResourceError
+	if errors.As(err, &devResource) {
+		if devSignpost {
+			return devResource.dev
+		}
+		return devResource.err
+	}
 	errStr := err.Error()
 	if strings.Contains(errStr, "unknown command") {
 		// A disabled development feature explains itself only to a caller who
@@ -600,9 +617,10 @@ func enhanceCommandError(cmd *cobra.Command, err error) error {
 			if !cmd.HasParent() {
 				if advice := nounAdvice(cmd.Root(), name); len(advice) > 0 {
 					return &suggest.CommandError{
-						Command:  name,
-						Message:  fmt.Sprintf("unknown command %q — dtctl commands are verbs (get, query, run, …); the data or resource is their argument", name),
-						Runnable: advice,
+						Command:   name,
+						Message:   fmt.Sprintf("unknown command %q — dtctl commands are verbs (get, query, run, …); the data or resource is their argument", name),
+						UsageHint: "  " + strings.Join(advice, "\n  "),
+						Runnable:  advice,
 					}
 				}
 			}
@@ -1400,6 +1418,18 @@ func exitCodeForError(err error) int {
 
 // requireSubcommand returns an error with suggestions when a subcommand is required but not provided or invalid
 func requireSubcommand(cmd *cobra.Command, args []string) error {
+	err := resourceTypeError(cmd, args)
+	if len(args) > 0 {
+		if dev := disabledDevelopmentChild(cmd, args[0]); dev != nil {
+			return &developmentResourceError{err: err, dev: dev}
+		}
+	}
+	return err
+}
+
+// resourceTypeError is requireSubcommand's answer to a missing or unknown
+// resource type.
+func resourceTypeError(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		// Build a helpful message showing available resources
 		var resources []string
@@ -1430,12 +1460,24 @@ func requireSubcommand(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// A data domain or resource under another verb: name the commands that read it.
-	if advice := nounAdvice(cmd.Root(), args[0]); len(advice) > 0 {
-		return &suggest.CommandError{
-			Command:  args[0],
-			Message:  fmt.Sprintf("unknown resource type %q — these commands read it", args[0]),
-			Runnable: advice,
+	// A resource name the Feature Management commands used to have, or that
+	// belongs under another verb.
+	if err := fmResourceHint(cmd, args); err != nil {
+		return err
+	}
+
+	// A data domain or resource under another verb: name the commands that read
+	// it. Not inside the fm group, whose resources are not the top-level ones
+	// nounAdvice knows (it answered `enable fm feature` with `get
+	// feature-management`).
+	if cmd.Name() != fmGroupName {
+		if advice := nounAdvice(cmd.Root(), args[0]); len(advice) > 0 {
+			return &suggest.CommandError{
+				Command:   args[0],
+				Message:   fmt.Sprintf("unknown resource type %q — these commands read it", args[0]),
+				UsageHint: "  " + strings.Join(advice, "\n  "),
+				Runnable:  advice,
+			}
 		}
 	}
 
