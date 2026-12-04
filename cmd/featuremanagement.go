@@ -117,6 +117,11 @@ var createFMCmd = newCreateFMCmd()
 
 func newCreateFMCmd() *cobra.Command {
 	c := newFMGroupCmd("Create Feature Management resources")
+	c.AddCommand(newCreateFMProjectCmd())
+	c.AddCommand(newCreateFMReleaseStageCmd())
+	c.AddCommand(newCreateFMContextAttributeCmd())
+	c.AddCommand(newCreateFMSDKKeyCmd())
+	c.AddCommand(newCreateFMFeatureCmd())
 	c.AddCommand(newCreateFMTargetingRuleCmd())
 	return explainFMNotFound(c)
 }
@@ -125,6 +130,11 @@ var updateFMCmd = newUpdateFMCmd()
 
 func newUpdateFMCmd() *cobra.Command {
 	c := newFMGroupCmd("Update Feature Management resources")
+	c.AddCommand(newUpdateFMProjectCmd())
+	c.AddCommand(newUpdateFMReleaseStageCmd())
+	c.AddCommand(newUpdateFMContextAttributeCmd())
+	c.AddCommand(newUpdateFMOverridesCmd())
+	c.AddCommand(newUpdateFMFeatureCmd())
 	c.AddCommand(newUpdateFMTargetingRuleCmd())
 	return explainFMNotFound(c)
 }
@@ -133,6 +143,12 @@ var deleteFMCmd = newDeleteFMCmd()
 
 func newDeleteFMCmd() *cobra.Command {
 	c := newFMGroupCmd("Delete Feature Management resources")
+	c.AddCommand(newDeleteFMProjectCmd())
+	c.AddCommand(newDeleteFMReleaseStageCmd())
+	c.AddCommand(newDeleteFMContextAttributeCmd())
+	c.AddCommand(newDeleteFMSDKKeyCmd())
+	c.AddCommand(newDeleteFMOverridesCmd())
+	c.AddCommand(newDeleteFMFeatureCmd())
 	c.AddCommand(newDeleteFMTargetingRuleCmd())
 	return explainFMNotFound(c)
 }
@@ -248,6 +264,9 @@ Examples:
 			}
 
 			if useActionDescribeTextView(cmdContext(cmd)) {
+				users := newFMUserNames(c)
+				users.modificationInfo(&p.ModificationInfo)
+				p.Owner, p.Maintainers = users.name(p.Owner), users.names(p.Maintainers)
 				printFMProjectDescribe(currentStdout(cmdContext(cmd)), p)
 				return nil
 			}

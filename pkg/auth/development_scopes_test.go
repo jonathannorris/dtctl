@@ -72,20 +72,48 @@ func TestLoginScopes_SharedWritesFromReadWriteAllUp(t *testing.T) {
 }
 
 // Every development command-scope entry names a development resource, and
-// login with the opt-in at readwrite-all requests every scope it lists, so a
-// user allowed to run the command holds what it needs.
+// login with the opt-in at the lowest level that runs the command requests
+// every scope it lists, so a user allowed to run the command holds what it
+// needs: readwrite-all, or dangerously-unrestricted for the deletes gated
+// like a bucket delete.
 func TestDevelopmentCommandScopesAreRequested(t *testing.T) {
 	enabled := map[string]bool{"feature-management": true}
-	requested := LoginScopes(config.SafetyLevelReadWriteAll, enabled)
 	for key, scopes := range developmentCommandScopes {
-		_, resource, _ := strings.Cut(key, " ")
+		verb, resource, _ := strings.Cut(key, " ")
 		if _, ok := developmentResources[resource]; !ok {
 			t.Errorf("%q: %q is not a development resource", key, resource)
 		}
+		level := config.SafetyLevelReadWriteAll
+		if verb == "delete" && slices.Contains(developmentUnrestrictedAccess[resource], AccessDelete) {
+			level = config.SafetyLevelDangerouslyUnrestricted
+		}
+		requested := LoginScopes(level, enabled)
 		for _, s := range scopes {
 			if !slices.Contains(requested, s) {
-				t.Errorf("%q needs %q, which login at readwrite-all with the opt-in does not request", key, s)
+				t.Errorf("%q needs %q, which login at %s with the opt-in does not request", key, s, level)
 			}
 		}
+	}
+}
+
+// Project, release stage and SDK key deletes take what depends on them
+// along (for an SDK key, the applications using it), so
+// dtctl gates them like a bucket delete and requests their scopes only at
+// dangerously-unrestricted.
+func TestLoginScopes_ProjectDeleteOnlyWhenUnrestricted(t *testing.T) {
+	enabled := map[string]bool{"feature-management": true}
+	for level, want := range map[config.SafetyLevel]bool{
+		config.SafetyLevelReadWriteMine:           false,
+		config.SafetyLevelReadWriteAll:            false,
+		config.SafetyLevelDangerouslyUnrestricted: true,
+	} {
+		for _, scope := range []string{"feature-management:projects:delete", "feature-management:release-stages:delete", "feature-management:sdk-keys:delete"} {
+			if got := slices.Contains(LoginScopes(level, enabled), scope); got != want {
+				t.Errorf("LoginScopes(%s) has %s = %v, want %v", level, scope, got, want)
+			}
+		}
+	}
+	if !slices.Contains(LoginScopes(config.SafetyLevelReadWriteAll, enabled), "feature-management:projects:write") {
+		t.Error("LoginScopes(readwrite-all) lacks projects:write")
 	}
 }

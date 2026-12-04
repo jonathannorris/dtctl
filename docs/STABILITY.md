@@ -210,9 +210,9 @@ deprecation cycle. Nothing stated here is relaxed by reaching 1.0.
 
 ## Summary
 
-- commands: 269 stable, 22 experimental, 41 development
+- commands: 269 stable, 22 experimental, 63 development
 - global flags (accepted on every command): 11
-- entries below (commands + flags): 1048
+- entries below (commands + flags): 1170
 
 ## Surface
 
@@ -283,6 +283,20 @@ apply extension-config                            stable
   --file                                          stable
   --scope                                         stable
   --set                                           stable
+apply feature-management                          development  (opt-in key: feature-management)
+  --project                                       development
+apply feature-management feature                  development
+  --dry-run                                       development
+  --file                                          development
+  --no-hooks                                      development
+  --show-diff                                     development
+apply feature-management feature-targeting        development
+  --dry-run                                       development
+  --file                                          development
+  --force                                         development
+  --no-hooks                                      development
+  --show-diff                                     development
+  --stage                                         development
 auth                                              stable
 auth login                                        stable
   --account-urn                                   stable
@@ -414,6 +428,24 @@ create extension                                  stable
   --version                                       stable
 create feature-management                         development  (opt-in key: feature-management)
   --project                                       development
+create feature-management context-attribute       development
+  --context-key                                   development
+  --description                                   development
+  --file                                          development
+  --name                                          development
+  --schema                                        development
+  --type                                          development
+create feature-management feature                 development
+  --description                                   development
+  --file                                          development
+  --flag-key                                      development
+  --flag-type                                     development
+  --maintainers                                   development
+  --name                                          development
+  --owner                                         development
+  --type                                          development
+  --variant-value                                 development
+  --variants                                      development
 create feature-management feature-targeting-rule  development
   --bucketing-key                                 development
   --condition                                     development
@@ -423,6 +455,23 @@ create feature-management feature-targeting-rule  development
   --rollout                                       development
   --stage                                         development
   --variant                                       development
+create feature-management project                 development
+  --change-requests                               development
+  --description                                   development
+  --file                                          development
+  --maintainers                                   development
+  --name                                          development
+  --owner                                         development
+create feature-management release-stage           development
+  --description                                   development
+  --display-order                                 development
+  --file                                          development
+  --guarded                                       development
+  --name                                          development
+  --type                                          development
+create feature-management sdk-key                 development
+  --stage                                         development
+  --type                                          development
 create gcp                                        stable
 create gcp connection                             stable
   --dry-run                                       stable
@@ -531,9 +580,24 @@ delete edgeconnect                                stable
   --yes                                           stable
 delete feature-management                         development  (opt-in key: feature-management)
   --project                                       development
+delete feature-management context-attribute       development
+  --yes                                           development
+delete feature-management feature                 development
+  --yes                                           development
 delete feature-management feature-targeting-rule  development
   --all                                           development
   --expected-version                              development
+  --stage                                         development
+  --yes                                           development
+delete feature-management override                development
+  --all                                           development
+  --targeting-keys                                development
+  --yes                                           development
+delete feature-management project                 development
+  --yes                                           development
+delete feature-management release-stage           development
+  --yes                                           development
+delete feature-management sdk-key                 development
   --stage                                         development
   --yes                                           development
 delete gcp                                        stable
@@ -949,6 +1013,18 @@ get workflows                                     stable
 history                                           stable
 history dashboard                                 stable
 history document                                  stable
+history feature-management                        development  (opt-in key: feature-management)
+  --project                                       development
+history feature-management feature                development
+  --limit                                         development
+  --since                                         development
+  --stage                                         development
+  --until                                         development
+history feature-management project                development
+  --limit                                         development
+  --since                                         development
+  --stage                                         development
+  --until                                         development
 history notebook                                  stable
 history workflow                                  stable
 inspect                                           stable
@@ -1189,6 +1265,31 @@ update extensions                                 stable
   --with-configurations                           stable
 update feature-management                         development  (opt-in key: feature-management)
   --project                                       development
+update feature-management context-attribute       development
+  --description                                   development
+  --expected-version                              development
+  --name                                          development
+  --schema                                        development
+update feature-management feature                 development
+  --add-flag                                      development
+  --add-variant                                   development
+  --description                                   development
+  --expected-version                              development
+  --flag                                          development
+  --flag-description                              development
+  --flag-name                                     development
+  --flag-type                                     development
+  --flag-value                                    development
+  --maintainers                                   development
+  --name                                          development
+  --owner                                         development
+  --remove-flag                                   development
+  --remove-variant                                development
+  --status                                        development
+  --type                                          development
+  --variant-display-order                         development
+  --variant-name                                  development
+  --variant-value                                 development
 update feature-management feature-targeting-rule  development
   --add-condition                                 development
   --add-condition-values                          development
@@ -1203,6 +1304,27 @@ update feature-management feature-targeting-rule  development
   --rollout                                       development
   --stage                                         development
   --variant                                       development
+update feature-management override                development
+  --add-targeting-key                             development
+  --clear                                         development
+  --remove-targeting-key                          development
+  --stage                                         development
+  --targeting-keys                                development
+  --variant                                       development
+update feature-management project                 development
+  --change-requests                               development
+  --description                                   development
+  --expected-version                              development
+  --maintainers                                   development
+  --name                                          development
+  --owner                                         development
+update feature-management release-stage           development
+  --description                                   development
+  --display-order                                 development
+  --expected-version                              development
+  --guarded                                       development
+  --name                                          development
+  --type                                          development
 update gcp                                        stable
 update gcp connection                             experimental  since 0.39.0
   --dry-run                                       experimental

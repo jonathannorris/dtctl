@@ -206,6 +206,13 @@ const (
 // Returns a slice of results (most resource types return a single-element slice;
 // connection resources may return multiple results when applying a list).
 func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, error) {
+	// A Feature Management file says what it is in its kind, and none of
+	// its kinds is applied here: refuse it before --type or any field
+	// sniffing can route it elsewhere.
+	if err := DetectFeatureManagementFile(fileData, a.sourceFile); err != nil {
+		return nil, err
+	}
+
 	// Convert to JSON if needed
 	jsonData, err := format.ValidateAndConvert(fileData)
 	if err != nil {
@@ -256,29 +263,8 @@ func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, erro
 
 	// Run pre-apply hook (if configured and not skipped)
 	if !opts.NoHooks && a.preApplyHook != "" {
-		result, err := hook.RunPreApply(
-			context.Background(),
-			a.preApplyHook,
-			string(resourceType),
-			a.sourceFile,
-			jsonData,
-		)
-		if err != nil {
+		if err := RunPreApplyHook(a.preApplyHook, string(resourceType), a.sourceFile, jsonData, a.hookStdoutWriter(), a.hookStderrWriter()); err != nil {
 			return nil, err
-		}
-		if result.Stdout != "" {
-			fmt.Fprint(a.hookStdoutWriter(), result.Stdout)
-		}
-		if result.Stderr != "" {
-			fmt.Fprint(a.hookStderrWriter(), result.Stderr)
-		}
-		if result.ExitCode != 0 {
-			return nil, &HookRejectedError{
-				Command:  a.preApplyHook,
-				ExitCode: result.ExitCode,
-				Stdout:   result.Stdout,
-				Stderr:   result.Stderr,
-			}
 		}
 	}
 
@@ -327,27 +313,48 @@ func (a *Applier) runPostApplyHook(resourceType ResourceType, results []ApplyRes
 		return
 	}
 
-	result, err := hook.RunPostApply(
-		context.Background(),
-		a.postApplyHook,
-		string(resourceType),
-		a.sourceFile,
-		stdinJSON,
-	)
-	if err != nil {
-		fmt.Fprintf(a.hookStderrWriter(), "Warning: post-apply hook failed to execute: %v\n", err)
-		return
-	}
+	RunPostApplyHook(a.postApplyHook, string(resourceType), a.sourceFile, stdinJSON, a.hookStdoutWriter(), a.hookStderrWriter())
+}
 
-	// Post-apply output is always shown to the user, success or failure.
+// RunPreApplyHook runs a pre-apply hook command on the resource JSON, with
+// the resource type and source file as its last two arguments, and forwards
+// its output. A non-zero exit rejects the resource with *HookRejectedError.
+// Typed apply commands, which do not go through an Applier, call it directly.
+func RunPreApplyHook(command, resourceType, sourceFile string, jsonData []byte, stdout, stderr io.Writer) error {
+	result, err := hook.RunPreApply(context.Background(), command, resourceType, sourceFile, jsonData)
+	if err != nil {
+		return err
+	}
 	if result.Stdout != "" {
-		fmt.Fprint(a.hookStdoutWriter(), result.Stdout)
+		fmt.Fprint(stdout, result.Stdout)
 	}
 	if result.Stderr != "" {
-		fmt.Fprint(a.hookStderrWriter(), result.Stderr)
+		fmt.Fprint(stderr, result.Stderr)
 	}
 	if result.ExitCode != 0 {
-		fmt.Fprintf(a.hookStderrWriter(), "Warning: post-apply hook exited with code %d (resource was applied successfully)\n", result.ExitCode)
+		return &HookRejectedError{Command: command, ExitCode: result.ExitCode, Stdout: result.Stdout, Stderr: result.Stderr}
+	}
+	return nil
+}
+
+// RunPostApplyHook runs a post-apply hook command on the apply result JSON
+// and forwards its output, success or failure. The resource is already
+// persisted, so a hook that fails to run or exits non-zero is a warning on
+// stderr, not an error.
+func RunPostApplyHook(command, resourceType, sourceFile string, resultJSON []byte, stdout, stderr io.Writer) {
+	result, err := hook.RunPostApply(context.Background(), command, resourceType, sourceFile, resultJSON)
+	if err != nil {
+		fmt.Fprintf(stderr, "Warning: post-apply hook failed to execute: %v\n", err)
+		return
+	}
+	if result.Stdout != "" {
+		fmt.Fprint(stdout, result.Stdout)
+	}
+	if result.Stderr != "" {
+		fmt.Fprint(stderr, result.Stderr)
+	}
+	if result.ExitCode != 0 {
+		fmt.Fprintf(stderr, "Warning: post-apply hook exited with code %d (resource was applied successfully)\n", result.ExitCode)
 	}
 }
 
@@ -423,29 +430,8 @@ func (a *Applier) applyList(resourceType ResourceType, data []byte, opts ApplyOp
 
 	// Run pre-apply hook once on the full array (if configured and not skipped)
 	if !opts.NoHooks && a.preApplyHook != "" {
-		result, err := hook.RunPreApply(
-			context.Background(),
-			a.preApplyHook,
-			string(resourceType),
-			a.sourceFile,
-			data,
-		)
-		if err != nil {
+		if err := RunPreApplyHook(a.preApplyHook, string(resourceType), a.sourceFile, data, a.hookStdoutWriter(), a.hookStderrWriter()); err != nil {
 			return nil, err
-		}
-		if result.Stdout != "" {
-			fmt.Fprint(a.hookStdoutWriter(), result.Stdout)
-		}
-		if result.Stderr != "" {
-			fmt.Fprint(a.hookStderrWriter(), result.Stderr)
-		}
-		if result.ExitCode != 0 {
-			return nil, &HookRejectedError{
-				Command:  a.preApplyHook,
-				ExitCode: result.ExitCode,
-				Stdout:   result.Stdout,
-				Stderr:   result.Stderr,
-			}
 		}
 	}
 
