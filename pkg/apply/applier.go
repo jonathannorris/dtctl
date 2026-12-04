@@ -206,6 +206,13 @@ const (
 // Returns a slice of results (most resource types return a single-element slice;
 // connection resources may return multiple results when applying a list).
 func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, error) {
+	// A Feature Management file says what it is in its kind, and none of
+	// its kinds is applied here: refuse it before --type or any field
+	// sniffing can route it elsewhere.
+	if err := DetectFeatureManagementFile(fileData, a.sourceFile); err != nil {
+		return nil, err
+	}
+
 	// Convert to JSON if needed
 	jsonData, err := format.ValidateAndConvert(fileData)
 	if err != nil {
