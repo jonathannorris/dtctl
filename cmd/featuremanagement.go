@@ -113,6 +113,46 @@ func newDescribeFMCmd() *cobra.Command {
 	return explainFMNotFound(c)
 }
 
+var createFMCmd = newCreateFMCmd()
+
+func newCreateFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Create Feature Management resources")
+	c.AddCommand(newCreateFMTargetingRuleCmd())
+	return explainFMNotFound(c)
+}
+
+var updateFMCmd = newUpdateFMCmd()
+
+func newUpdateFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Update Feature Management resources")
+	c.AddCommand(newUpdateFMTargetingRuleCmd())
+	return explainFMNotFound(c)
+}
+
+var deleteFMCmd = newDeleteFMCmd()
+
+func newDeleteFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Delete Feature Management resources")
+	c.AddCommand(newDeleteFMTargetingRuleCmd())
+	return explainFMNotFound(c)
+}
+
+var enableFMCmd = newEnableFMCmd()
+
+func newEnableFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Turn Feature Management targeting on")
+	c.AddCommand(newFMTargetingToggleCmd(true))
+	return explainFMNotFound(c)
+}
+
+var disableFMCmd = newDisableFMCmd()
+
+func newDisableFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Turn Feature Management targeting off")
+	c.AddCommand(newFMTargetingToggleCmd(false))
+	return explainFMNotFound(c)
+}
+
 func init() {
 	// Feature Management is unfinished, so the whole `fm` group of each verb is
 	// a development-tier feature: declared here, attached only when the opt-in
@@ -120,6 +160,11 @@ func init() {
 	// development command (see its doc comment).
 	addDevelopmentCommand(getCmd, getFMCmd, featureManagementDevelopmentFeature)
 	addDevelopmentCommand(describeCmd, describeFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(createCmd, createFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(updateCmd, updateFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(deleteCmd, deleteFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(enableCmd, enableFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(disableCmd, disableFMCmd, featureManagementDevelopmentFeature)
 }
 
 func newGetFMProjectsCmd() *cobra.Command {
@@ -254,6 +299,10 @@ type fmResourceTip struct {
 var fmResourceHints = map[string]fmResourceTip{
 	"describe sdk-key":  {line: "dtctl get fm sdk-keys", why: "SDK keys are listed, not described"},
 	"describe sdk-keys": {line: "dtctl get fm sdk-keys", why: "SDK keys are listed, not described"},
+	"enable feature":    {line: "dtctl enable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned on per feature and release stage", arg: "<feature>"},
+	"enable features":   {line: "dtctl enable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned on per feature and release stage", arg: "<feature>"},
+	"disable feature":   {line: "dtctl disable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned off per feature and release stage", arg: "<feature>"},
+	"disable features":  {line: "dtctl disable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned off per feature and release stage", arg: "<feature>"},
 }
 
 // A rule is read with its feature's targeting, so every spelling of the rule

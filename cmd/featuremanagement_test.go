@@ -21,7 +21,7 @@ import (
 // Feature Management is one development feature: a single opt-in must grant
 // the fm group on every verb, or the stability floor keeps blocking the rest.
 func TestFeatureManagementIsOneDevelopmentFeature(t *testing.T) {
-	want := []string{"get feature-management", "describe feature-management"}
+	want := []string{"get feature-management", "describe feature-management", "create feature-management", "update feature-management", "delete feature-management", "enable feature-management", "disable feature-management"}
 	reg := stability.DefaultRegistry()
 	paths := reg.Paths(featureManagementDevelopmentFeature)
 	granted := reg.EnabledPaths(map[string]bool{featureManagementDevelopmentFeature: true})
@@ -38,7 +38,7 @@ func TestFeatureManagementIsOneDevelopmentFeature(t *testing.T) {
 // Without the opt-in the fm group is not in the tree at all.
 func TestFeatureManagementNotRegisteredByDefault(t *testing.T) {
 	applyDevelopmentRegistration(nil)
-	for _, verb := range []string{"get", "describe"} {
+	for _, verb := range []string{"get", "describe", "create", "update", "delete", "enable", "disable"} {
 		if c, _, err := rootCmd.Find([]string{verb, "fm"}); err == nil && c.Name() == fmGroupName {
 			t.Errorf("%s fm is registered without the opt-in", verb)
 		}
@@ -128,6 +128,36 @@ func TestFeatureManagementScopesResolve(t *testing.T) {
 	msg := (&ScopeError{Verb: verb, Resource: shownResource(c, verb, resource), Missing: fmLeafScopes["projects"]}).Error()
 	if !strings.Contains(msg, `"get feature-management projects"`) {
 		t.Errorf("scope error = %q, want it to name \"get feature-management projects\"", msg)
+	}
+}
+
+// The targeting writes read what they validate against, so the catalog lists
+// those read scopes next to the targeting write scope.
+func TestFeatureManagementWriteScopesResolve(t *testing.T) {
+	applyDevelopmentRegistration(map[string]bool{config.DevelopmentAll: true})
+	t.Cleanup(func() { applyDevelopmentRegistration(nil) })
+
+	targeting := []string{"feature-management:release-stage-targetings:read", "feature-management:release-stage-targetings:write"}
+	rule := []string{"feature-management:context-attributes:read", "feature-management:features:read",
+		"feature-management:release-stage-targetings:read", "feature-management:release-stage-targetings:write"}
+	want := map[string][]string{
+		"create fm feature-targeting-rule": rule,
+		"update fm feature-targeting-rule": rule,
+		"delete fm feature-targeting-rule": targeting,
+		"enable fm feature-targeting":      targeting,
+		"disable fm feature-targeting":     targeting,
+	}
+	verbs := commands.BuildVerbs(rootCmd)
+	for path, scopes := range want {
+		parts := strings.Fields(path)
+		leaf, ok := verbs[parts[0]].Subcommands[fmGroupName].Subcommands[parts[2]]
+		if !ok {
+			t.Errorf("%s is not in the catalog", path)
+			continue
+		}
+		if got := slices.Sorted(slices.Values(leaf.RequiredScopes)); !slices.Equal(got, scopes) {
+			t.Errorf("%s required scopes = %v, want %v", path, got, scopes)
+		}
 	}
 }
 
@@ -262,7 +292,7 @@ func fmTargetingForDescribe() *featuremanagement.FeatureTargeting {
 
 func TestDescribeFMFeatureTargetingTableGolden(t *testing.T) {
 	var buf bytes.Buffer
-	printFMTargetingDescribe(&buf, fmTargetingForDescribe())
+	printFMTargetingDescribe(&buf, fmTargetingForDescribe(), "")
 	cmdtestutil.AssertGoldenStripped(t, "describe-fm-feature-targeting/table", buf.String())
 }
 
@@ -270,7 +300,7 @@ func TestDescribeFMFeatureTargetingTableGolden_NoRules(t *testing.T) {
 	var buf bytes.Buffer
 	printFMTargetingDescribe(&buf, &featuremanagement.FeatureTargeting{
 		FeatureKey: "new-checkout", ReleaseStageKey: "staging", Version: 1,
-	})
+	}, "")
 	cmdtestutil.AssertGoldenStripped(t, "describe-fm-feature-targeting/table-no-rules", buf.String())
 }
 
@@ -458,6 +488,14 @@ func TestFMResourceHints(t *testing.T) {
 		{[]string{"get", "fm", "targeting-rule"}, "dtctl get fm feature-targeting <feature>"},
 		{[]string{"get", "fm", "feature-targeting-rules", "new-checkout"}, "dtctl get fm feature-targeting new-checkout"},
 		{[]string{"describe", "fm", "feature-targeting-rule", "new-checkout"}, "dtctl describe fm feature-targeting new-checkout --stage <stage>"},
+		{[]string{"enable", "fm", "feature", "new-checkout"}, "dtctl enable fm feature-targeting new-checkout --stage <stage>"},
+	}
+	// On create, update and delete, feature-targeting names the rule command.
+	for _, verb := range []string{"create", "update", "delete"} {
+		c, _, err := rootCmd.Find([]string{verb, "fm", "feature-targeting"})
+		if err != nil || c.Name() != "feature-targeting-rule" {
+			t.Errorf("%s fm feature-targeting = %v, %v; want feature-targeting-rule", verb, c, err)
+		}
 	}
 	for _, tc := range cases {
 		group, rest, err := rootCmd.Find(tc.args)

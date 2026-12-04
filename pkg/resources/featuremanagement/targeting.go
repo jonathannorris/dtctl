@@ -56,7 +56,9 @@ const AllRequests = "all requests"
 
 // FormatCondition renders a condition in --condition syntax, with the context key
 // rather than a display name, so what a reader sees is what they can type:
-// `targetingKey = user-1,user-2`, `signup before 2026-11-03T05:00Z`.
+// `targetingKey = user-1,user-2`, `signup before 2026-11-03T05:00Z`. A value
+// that needs it is quoted (`city = "Paris, TX"`), so the text parses back to
+// the same condition.
 func FormatCondition(c TargetingCondition) string {
 	op, ok := operatorSyntax[c.Operator]
 	if !ok {
@@ -68,7 +70,7 @@ func FormatCondition(c TargetingCondition) string {
 	}
 	vals := make([]string, len(c.Values))
 	for i, v := range c.Values {
-		vals[i] = formatConditionValue(c.ValueType, v)
+		vals[i] = QuoteConditionValue(formatConditionValue(c.ValueType, v))
 	}
 	return s + " " + strings.Join(vals, ",")
 }
@@ -255,13 +257,20 @@ func readsAsID(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '-' }) >= 0
 }
 
-// ShadowedRules returns a warning for every rule placed below a rule with no
-// conditions, which matches all requests, so the lower rule is never
-// evaluated. Positions number from 1, as get and describe show them.
+// MatchesAll reports whether a rule matches every request: it has no
+// conditions and no rollout (a rollout compiles to a match condition
+// server-side, so a rollout rule lets some requests fall through).
+func MatchesAll(r TargetingRule) bool {
+	return len(r.Conditions) == 0 && r.Rollout == nil
+}
+
+// ShadowedRules returns a warning for every rule placed below a rule that
+// matches all requests, so the lower rule is never evaluated. Positions
+// number from 1, as get and describe show them.
 func ShadowedRules(rules []TargetingRule) []string {
 	var out []string
 	for i, r := range rules {
-		if len(r.Conditions) == 0 {
+		if MatchesAll(r) {
 			for j := i + 1; j < len(rules); j++ {
 				out = append(out, fmt.Sprintf("rule %d will not be evaluated: rule %d matches all requests", j+1, i+1))
 			}
