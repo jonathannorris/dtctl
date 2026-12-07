@@ -113,6 +113,46 @@ func newDescribeFMCmd() *cobra.Command {
 	return explainFMNotFound(c)
 }
 
+var createFMCmd = newCreateFMCmd()
+
+func newCreateFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Create Feature Management resources")
+	c.AddCommand(newCreateFMTargetingRuleCmd())
+	return explainFMNotFound(c)
+}
+
+var updateFMCmd = newUpdateFMCmd()
+
+func newUpdateFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Update Feature Management resources")
+	c.AddCommand(newUpdateFMTargetingRuleCmd())
+	return explainFMNotFound(c)
+}
+
+var deleteFMCmd = newDeleteFMCmd()
+
+func newDeleteFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Delete Feature Management resources")
+	c.AddCommand(newDeleteFMTargetingRuleCmd())
+	return explainFMNotFound(c)
+}
+
+var enableFMCmd = newEnableFMCmd()
+
+func newEnableFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Turn Feature Management targeting on")
+	c.AddCommand(newFMTargetingToggleCmd(true))
+	return explainFMNotFound(c)
+}
+
+var disableFMCmd = newDisableFMCmd()
+
+func newDisableFMCmd() *cobra.Command {
+	c := newFMGroupCmd("Turn Feature Management targeting off")
+	c.AddCommand(newFMTargetingToggleCmd(false))
+	return explainFMNotFound(c)
+}
+
 func init() {
 	// Feature Management is unfinished, so the whole `fm` group of each verb is
 	// a development-tier feature: declared here, attached only when the opt-in
@@ -120,6 +160,11 @@ func init() {
 	// development command (see its doc comment).
 	addDevelopmentCommand(getCmd, getFMCmd, featureManagementDevelopmentFeature)
 	addDevelopmentCommand(describeCmd, describeFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(createCmd, createFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(updateCmd, updateFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(deleteCmd, deleteFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(enableCmd, enableFMCmd, featureManagementDevelopmentFeature)
+	addDevelopmentCommand(disableCmd, disableFMCmd, featureManagementDevelopmentFeature)
 }
 
 func newGetFMProjectsCmd() *cobra.Command {
@@ -254,6 +299,10 @@ type fmResourceTip struct {
 var fmResourceHints = map[string]fmResourceTip{
 	"describe sdk-key":  {line: "dtctl get fm sdk-keys", why: "SDK keys are listed, not described"},
 	"describe sdk-keys": {line: "dtctl get fm sdk-keys", why: "SDK keys are listed, not described"},
+	"enable feature":    {line: "dtctl enable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned on per feature and release stage", arg: "<feature>"},
+	"enable features":   {line: "dtctl enable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned on per feature and release stage", arg: "<feature>"},
+	"disable feature":   {line: "dtctl disable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned off per feature and release stage", arg: "<feature>"},
+	"disable features":  {line: "dtctl disable fm feature-targeting %[1]s --stage <stage>", why: "targeting is turned off per feature and release stage", arg: "<feature>"},
 }
 
 // A rule is read with its feature's targeting, so every spelling of the rule
@@ -262,6 +311,13 @@ func init() {
 	for _, noun := range []string{"targeting-rule", "targeting-rules", "feature-targeting-rule", "feature-targeting-rules"} {
 		fmResourceHints["get "+noun] = fmResourceTip{line: "dtctl get fm feature-targeting %[1]s", why: "a feature's targeting rules are listed with its targeting", arg: "<feature>"}
 		fmResourceHints["describe "+noun] = fmResourceTip{line: "dtctl describe fm feature-targeting %[1]s --stage <stage>", why: "a feature's targeting rules are described with its targeting", arg: "<feature>"}
+	}
+	// Targeting is written one rule at a time, so every spelling of the
+	// targeting noun points create, update and delete at the rule noun.
+	for _, noun := range []string{"feature-targeting", "feature-targetings"} {
+		fmResourceHints["create "+noun] = fmResourceTip{line: "dtctl create fm feature-targeting-rule %[1]s --stage <stage> --variant <variant>", why: "a feature's targeting is changed one rule at a time", arg: "<feature>"}
+		fmResourceHints["update "+noun] = fmResourceTip{line: "dtctl update fm feature-targeting-rule %[1]s <rule> --stage <stage>", why: "a feature's targeting is changed one rule at a time", arg: "<feature>"}
+		fmResourceHints["delete "+noun] = fmResourceTip{line: "dtctl delete fm feature-targeting-rule %[1]s <rule> --stage <stage>", why: "a feature's targeting is changed one rule at a time", arg: "<feature>"}
 	}
 }
 
