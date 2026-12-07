@@ -40,7 +40,7 @@ Examples:
   # Edit a workflow in JSON
   dtctl edit workflow <workflow-id> --format=json
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 
@@ -50,13 +50,13 @@ Examples:
 			}
 
 			// Resolve name to ID
-			res := resolver.NewResolver(c)
+			res := resolver.NewResolver(c).WithWorkflowAdminAccess(adminAccessRequested(cmd))
 			workflowID, err := res.ResolveID(resolver.TypeWorkflow, identifier)
 			if err != nil {
 				return err
 			}
 
-			handler := workflow.NewHandler(c)
+			handler := workflow.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get workflow to check ownership
 			wf, err := handler.Get(workflowID)
@@ -158,7 +158,9 @@ Examples:
 		},
 	}
 	c.Flags().StringP("format", "", "yaml", "edit format (yaml|json)")
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 

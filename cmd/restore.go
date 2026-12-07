@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/resources/document"
 	"github.com/Dynatrace/dtctl/pkg/resources/resolver"
 	"github.com/Dynatrace/dtctl/pkg/resources/workflow"
@@ -53,7 +52,7 @@ Examples:
   # Restore without confirmation
   dtctl restore workflow "My Workflow" 3 --yes
 `,
-		Args: cobra.ExactArgs(2),
+		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 			version, err := strconv.Atoi(args[1])
@@ -67,13 +66,13 @@ Examples:
 			}
 
 			// Resolve name to ID
-			res := resolver.NewResolver(c)
+			res := resolver.NewResolver(c).WithWorkflowAdminAccess(adminAccessRequested(cmd))
 			workflowID, err := res.ResolveID(resolver.TypeWorkflow, identifier)
 			if err != nil {
 				return err
 			}
 
-			handler := workflow.NewHandler(c)
+			handler := workflow.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get workflow for confirmation and ownership check
 			wf, err := handler.Get(workflowID)
@@ -95,7 +94,7 @@ Examples:
 			// Confirm restore unless --yes or --plain
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
 				confirmMsg := fmt.Sprintf("Restore workflow %q to version %d?", wf.Title, version)
-				if !prompt.ConfirmWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), confirmMsg) {
+				if !confirm(cmdContext(cmd), confirmMsg) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Restore cancelled")
 					return nil
 				}
@@ -113,7 +112,9 @@ Examples:
 	c.Flags().BoolVarP(&forceDelete, "yes", "y", false, "Skip confirmation prompt")
 	markPrompts(c, "yes", "dry-run")
 	stability.MarkFlagStable(c, "yes")
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 
@@ -144,7 +145,7 @@ Examples:
   # Restore without confirmation
   dtctl restore dashboard "Production Dashboard" 3 --yes
 `,
-		Args: cobra.ExactArgs(2),
+		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 			version, err := strconv.Atoi(args[1])
@@ -189,7 +190,7 @@ Examples:
 			// Confirm restore unless --yes or --plain
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
 				confirmMsg := fmt.Sprintf("Restore dashboard %q from snapshot %d?", metadata.Name, version)
-				if !prompt.ConfirmWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), confirmMsg) {
+				if !confirm(cmdContext(cmd), confirmMsg) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Restore cancelled")
 					return nil
 				}
@@ -208,6 +209,7 @@ Examples:
 	markPrompts(c, "yes", "dry-run")
 	stability.MarkFlagStable(c, "yes")
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 
@@ -238,7 +240,7 @@ Examples:
   # Restore without confirmation
   dtctl restore notebook "Analysis Notebook" 3 --yes
 `,
-		Args: cobra.ExactArgs(2),
+		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 			version, err := strconv.Atoi(args[1])
@@ -283,7 +285,7 @@ Examples:
 			// Confirm restore unless --yes or --plain
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
 				confirmMsg := fmt.Sprintf("Restore notebook %q from snapshot %d?", metadata.Name, version)
-				if !prompt.ConfirmWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), confirmMsg) {
+				if !confirm(cmdContext(cmd), confirmMsg) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Restore cancelled")
 					return nil
 				}
@@ -302,6 +304,7 @@ Examples:
 	markPrompts(c, "yes", "dry-run")
 	stability.MarkFlagStable(c, "yes")
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 
@@ -334,7 +337,7 @@ Examples:
   # Restore without confirmation
   dtctl restore document "My Launchpad" 3 --yes
 `,
-		Args: cobra.ExactArgs(2),
+		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 			version, err := strconv.Atoi(args[1])
@@ -376,7 +379,7 @@ Examples:
 			// Confirm restore unless --yes or --plain
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
 				confirmMsg := fmt.Sprintf("Restore document %q (%s) from snapshot %d?", metadata.Name, metadata.Type, version)
-				if !prompt.ConfirmWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), confirmMsg) {
+				if !confirm(cmdContext(cmd), confirmMsg) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Restore cancelled")
 					return nil
 				}
@@ -395,6 +398,7 @@ Examples:
 	markPrompts(c, "yes", "dry-run")
 	stability.MarkFlagStable(c, "yes")
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 
@@ -427,7 +431,7 @@ Examples:
   # Force restore (overwrite if name conflict exists; also skips confirmation)
   dtctl restore trash <id> --force
 `,
-		Args: cobra.MinimumNArgs(1),
+		Args: minimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, c, err := setupWithSafety(cmdContext(cmd), safety.OperationUpdate)
 			if err != nil {
@@ -459,14 +463,14 @@ Examples:
 				// Get document info first
 				doc, err := handler.Get(docID)
 				if err != nil {
-					fmt.Fprintf(currentStdout(cmdContext(cmd)), "Error getting document %s: %v\n", docID, err)
+					fmt.Fprintf(currentStdout(cmdContext(cmd)), "Error getting document %s: %s\n", docID, errorText(err))
 					continue
 				}
 
 				// Confirm restore unless --yes, --force or --plain or restoring multiple
 				if !skipConfirm && !forceRestore && !plainMode(cmdContext(cmd)) && len(args) == 1 {
 					confirmMsg := fmt.Sprintf("Restore %s %q from trash?", doc.Type, doc.Name)
-					if !prompt.ConfirmWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), confirmMsg) {
+					if !confirm(cmdContext(cmd), confirmMsg) {
 						fmt.Fprintln(currentStdout(cmdContext(cmd)), "Restore cancelled")
 						continue
 					}
@@ -474,7 +478,7 @@ Examples:
 
 				err = handler.Restore(docID, opts)
 				if err != nil {
-					fmt.Fprintf(currentStderr(cmdContext(cmd)), "Failed to restore document %s: %v\n", docID, err)
+					fmt.Fprintf(currentStderr(cmdContext(cmd)), "Failed to restore document %s: %s\n", docID, errorText(err))
 					continue
 				}
 

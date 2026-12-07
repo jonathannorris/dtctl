@@ -104,6 +104,7 @@ end in the future, and can lie anywhere in the past.
 Required token scopes: storage:entities:read, storage:profiles:read.`,
 		RunE: requireSubcommand,
 	}
+	markSafetyOperation(c, safety.OperationRead)
 	stability.Mark(c, stability.Experimental, profilingSince)
 	// The scope catalog lists `exec profiling`, not each kind: its leaves take
 	// the group's scopes, so --check-scopes answers for them.
@@ -193,7 +194,7 @@ func newProfilingHotspotsCmd() *cobra.Command {
   dtctl exec profiling hotspots PROCESS-ABC123 --focus OrderService.load
   # which functions wait on locks
   dtctl exec profiling hotspots PROCESS-ABC123 --view functions --state lock`,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f.limitSet = cmd.Flags().Changed("limit")
 			return runProfiling(cmd, "hotspots", args[0], f)
@@ -206,6 +207,7 @@ func newProfilingHotspotsCmd() *cobra.Command {
 	c.Flags().StringVar(&f.focus, "focus", "", "show this function's callers and callees (an exact frame, or a substring of exactly one)")
 	c.Flags().StringVar(&f.state, "state", "running", "thread states --view functions/--focus count: running, lock, net_io, disk_io, wait, offcpu, or all")
 	c.Flags().StringVar(&f.sortBy, "sort", "self", "--view functions order: self or total")
+	markSafetyOperation(c, safety.OperationRead)
 	stability.Mark(c, stability.Experimental, profilingSince)
 	return c
 }
@@ -246,7 +248,7 @@ at the root and its callers hang below as children, so each stack reads
 allocation site first.`,
 		Example: `  dtctl exec profiling allocations PROCESS-DEF456
   dtctl exec profiling allocations PROCESS-DEF456 --survivors-only`,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f.limitSet = cmd.Flags().Changed("limit")
 			return runProfiling(cmd, "allocations", args[0], f)
@@ -254,6 +256,7 @@ allocation site first.`,
 	}
 	addProfilingCommonFlags(c, f)
 	c.Flags().BoolVar(&f.survivorsOnly, "survivors-only", false, "restrict to surviving allocations, ranked by survived bytes")
+	markSafetyOperation(c, safety.OperationRead)
 	stability.Mark(c, stability.Experimental, profilingSince)
 	return c
 }

@@ -1,6 +1,10 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,13 +16,28 @@ import (
 	"github.com/Dynatrace/dtctl/pkg/config"
 )
 
+// isolateConfigHome points the global config at dir and moves the working
+// directory there too. Config discovery walks up from the working directory, so
+// without the chdir a .dtctl.yaml in the repo or a parent directory would be
+// read and rewritten by a config-mutating test.
+//
+// It also pins DTCTL_CONFIG to the temporary global config file. t.TempDir()
+// can sit under the repository when TMPDIR points there, and discovery would
+// still walk to the filesystem root and find an ancestor .dtctl.yaml.
+func isolateConfigHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Chdir(dir)
+	t.Setenv(config.EnvConfig, filepath.Join(dir, "dtctl", "config"))
+}
+
 func TestConfigSetCmd(t *testing.T) {
 	// Create a temporary directory for the config file
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "config")
 
 	// Set the config path
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -96,7 +115,7 @@ func TestConfigDeleteContextCmd(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Set the config path
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -230,7 +249,7 @@ func TestConfigDeleteContextCmd(t *testing.T) {
 
 func TestConfigDeleteCredentialsCmd(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -274,7 +293,7 @@ func TestConfigDeleteCredentialsCmd(t *testing.T) {
 
 func TestConfigDeleteCredentialsCmd_Idempotent(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -290,7 +309,7 @@ func TestConfigDeleteCredentialsCmd_Idempotent(t *testing.T) {
 
 func TestDeleteContext_DeleteCredentials(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -323,7 +342,7 @@ func TestDeleteContext_DeleteCredentials(t *testing.T) {
 
 func TestDeleteContext_KeepsCredentialByDefault(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -354,7 +373,7 @@ func TestDeleteContext_KeepsCredentialByDefault(t *testing.T) {
 
 func TestDeleteContext_RefusesSharedCredential(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -398,7 +417,7 @@ func TestDeleteContext_RefusesSharedCredential(t *testing.T) {
 // docs describe as safe to commit.
 func TestCredentialTeardownPreservesEnvTemplates(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -486,7 +505,7 @@ tokens:
 
 func TestCredentialTeardownHonorsDryRun(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -556,7 +575,7 @@ func TestDeleteCredentialsFlagIsWiredOnBothCommands(t *testing.T) {
 // before the dry-run return, not after it.
 func TestDryRunPreviewMatchesRealRun(t *testing.T) {
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	defer xdg.Reload()
 
@@ -588,4 +607,20 @@ func mustFindCmd(path ...string) *cobra.Command {
 		panic(err)
 	}
 	return c
+}
+
+func TestKeyringCleanupAsWarning(t *testing.T) {
+	var buf bytes.Buffer
+	ctx := withInvocation(context.Background(), &invocation{stderr: &buf})
+	warn := &config.KeyringCleanupError{Err: errors.New("keyring locked")}
+	if err := keyringCleanupAsWarning(ctx, fmt.Errorf("wrapped: %w", warn)); err != nil {
+		t.Fatalf("cleanup warning returned as error: %v", err)
+	}
+	if !strings.Contains(buf.String(), "config saved, but") {
+		t.Errorf("warning not printed: %q", buf.String())
+	}
+	real := errors.New("failed to write config file")
+	if err := keyringCleanupAsWarning(ctx, real); err != real {
+		t.Errorf("real error swallowed: %v", err)
+	}
 }

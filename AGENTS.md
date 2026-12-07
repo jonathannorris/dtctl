@@ -113,6 +113,8 @@ stability.MarkStable(getWorkflowsCmd)                        // yes, this is req
 stability.Mark(ingestCmd, stability.Experimental, "0.39.0")  // since-version required
 stability.MarkFlag(queryCmd, "spill", stability.Experimental, "0.39.0")
 stability.MarkFlagStable(queryCmd, "limit")                  // a new flag on a stable command
+stability.DeprecateFlag(c, "deleted-after", stability.Deprecation{ // renamed flag: record, not bare MarkDeprecated
+	Since: "0.48.0", RemoveIn: "1.0.0", Replacement: "--deleted-since"})
 addDevelopmentCommand(rootCmd, accountCmd, "account")        // top-level, in cmd/
 cmd.AddDevelopmentCommand(serve.NewCommand(), "serve")       // wired from main
 ```
@@ -127,7 +129,7 @@ reaches runtime undeclared resolves to `experimental` — never `stable`
 the answer is a declaration.
 
 Hidden commands are **not** exempt. Hiding removes a command from help, not from
-the tree: `dtctl exec dql` still runs, so it still carries a contract.
+the tree: `dtctl exec api` still runs, so it still carries a contract.
 
 **Pre-1.0, the tier carries the contract and the version number does not.**
 release-please runs with `bump-minor-pre-major`, so a break ships as a minor
@@ -137,6 +139,10 @@ make every `stable` badge worthless. dtctl carves the tier out of that policy:
 does next, and the only exit is a deprecation whose removal lands **at least two
 minor releases** later, so there is always a release that both warns and works.
 `stability.Lint` fails the build on a shorter window or an incomplete record.
+A flag is deprecated with `stability.DeprecateFlag`, which records the schedule
+on the flag *and* calls cobra's `MarkDeprecated` (the warning, the hiding,
+`DTCTL_NO_DEPRECATED`); a bare `MarkDeprecated` leaves no record, so Lint
+rejects it.
 The policy is user-facing in the manifest header ("What `stable` promises before
 1.0"); `pkg/stability/manifest.go` is where you edit it.
 
@@ -203,8 +209,9 @@ surface is a broken promise, not a cleanup** — and because a drift gate only
 compares the manifest to the tree it was generated from, a PR that demotes a
 command *and* regenerates looks perfectly clean to it. `make stability-compat`
 closes that: it diffs the manifest against `origin/main` and refuses a stable
-entry that vanished (unless it was already deprecated there) or came back
-weaker. CI runs it on every PR.
+entry that vanished (unless it was already deprecated there, or is a flag of
+a command deprecated there and removed with it, and the release it ships in has
+reached the recorded removal version) or came back weaker. CI runs it on every PR.
 
 The manifest also lists the root command's persistent flags under a synthetic
 `(global)` group. A flag that appears nowhere in the file would be stable by
@@ -272,10 +279,14 @@ already-released since-version stays valid forever, as it must, since it is
 true. `make stability-compat` sees the base branch too, so it checks the
 change: a since-version that is new or changed must name the next release, not
 one that already shipped without it; a released one may not be rewritten; and
-an unreleased one must still be this release or the next by the head's
-`pkg/version`, so a differently-numbered release fails on release-please's own
-version-bump PR rather than after the tag exists. (The first version of the
-test only allowed this release or the next one, and so broke main on the first
+an unreleased one must still be the upcoming release, so a differently-numbered
+release fails on release-please's own version-bump PR rather than after the tag
+exists. A new deprecation's `deprecated X.Y.Z` is held to the same rules, so it
+cannot backdate its window. The upcoming release is exact on the release PR
+(the head's `pkg/version`) or when `release-please-config.json` pins
+`release-as`; otherwise it is the next patch or minor, and a removal is judged
+by the earlier — it lands once its scheduled release has shipped. (The first
+version of the test only allowed this release or the next one, and so broke main on the first
 commit after every release.)
 
 That list is a test and not a comment for a reason: `stability.MarkFlag` is a
@@ -288,17 +299,16 @@ fails if the flag is gone but the entry stays.
 survives with the flag hidden. `create azure connection` keeps one (the
 `federatedIdentityCredential` path needs none of the renamed credential flags),
 so the flag mark is right. `update azure connection` does not: it requires one
-of `--directoryId`/`--applicationId`/`--clientSecret`, so at a stable floor
-`--help` offers only `--name` and every invocation fails demanding three flags
+of `--directory-id`/`--application-id`/`--client-secret`, so at a stable floor
+`--help` offers only `--dry-run` and every invocation fails demanding three flags
 the floor just hid. Demote the *command* there — a `stability_blocked` error
 that names the exception which would admit it beats a dead end. The split is
 pinned by `pre10DemotedCommands` / `pre10SurvivingCommands` in the same test.
 
 The other reason to mark the command is that the break lives in no flag at all:
-`exec workflow` starts waiting by default, so there is nothing narrower to
-annotate. `logs workflow-execution` was demoted for reshaping its agent-mode
-output before the agent-mode exception above existed. A reshape of agent-mode
-output alone no longer demotes a command. Note that
+`exec workflow` was demoted until it started waiting by default, because there
+was nothing narrower to annotate. A reshape of agent-mode output alone does not
+demote a command. Note that
 the manifest reports a flag's *effective* tier, so demoting a command shows up
 on every flag underneath it.
 
@@ -307,6 +317,20 @@ on every flag underneath it.
 1. **SDK layer** (`sdk/api/<name>/`): Create typed API wrapper with CRUD functions using `httpclient.Client`. No file I/O, no display logic.
 2. **CLI layer** (`pkg/resources/<name>/`): Create resource handler that delegates to SDK. Handle file reading, display fields, name resolution here. Read user-supplied paths through `pkg/vfs`, never `os` directly (see [Embedding Invariants](#-critical-embedding-invariants-)).
 3. **Commands**: Add to `cmd/get.go`, `cmd/describe.go`, etc. Mutating verbs need a safety check; `-f`/`--file` flags go through `vfs` and are declared with `markFileFlag` (rule 1); no `os.Exit`, no ungated subprocess. Build each command in a `newXCmd()` constructor (flags bound to variables local to it, stability tier declared inside), attach it in `init()` as usual **and** list it in `newCommandTree` in `cmd/root_factory.go`; read the run's state through `cmdContext(cmd)` (see [Embedding Invariants](#-critical-embedding-invariants-) rule 7).
+3b. **Scopes**: `engine.Parse` reports a command's scope bounds from its
+   `auth.ResourceScopes` entry (`pkg/auth/resource_scopes.go`): the entry
+   at the verb's access level is the minimum (without a list that has
+   alternatives); that entry, its alternatives and the read scopes are the
+   maximum. For a nested command, see the scope bounds section of
+   [SERVICE_ENGINE_DESIGN.md](docs/dev/SERVICE_ENGINE_DESIGN.md). A command that never reaches the platform is `markLocal`; one
+   that calls only Grail storage APIs (DQL, filter segments), whose scopes
+   all match `storage:*:read`, is `markScopesDQL`; one that runs DQL besides
+   its resource's API `markRunsDQL`; one that finds the current user
+   `markResolvesUser` (`markResolvesUserWithFlag` when a flag such as
+   `--mine` makes it do so); one whose payload or target decides what is
+   called (caller code, an analyzer) `markScopesAny`. A command with neither
+   entry nor declaration fails the build.
+   *Guard*: `go test ./cmd/ -run 'TestScopeBoundsOverTheTree|TestLocalCommandsArePinned|TestDQLStatementCommandsAreDeclared|TestScopesDQLCoversFilterSegments|TestReadAlternativesKeepTheVerbsOwnScopes|TestDQLRunnersAreDeclared|TestPackageDQLRunnersAreDeclared|TestUserResolversAreDeclared|TestPinnedBounds' && go test ./pkg/engine/ -run TestParse_ScopeBounds`
 4. Register in resolver
 5. Add tests: `sdk/api/<name>/*_test.go` (SDK unit tests) + `test/e2e/<name>_test.go` (E2E)
 5b. **Declare the stability tier** — every command, stable ones included; the
@@ -358,7 +382,7 @@ never exempted by file.
 
 1. **dtctl mirrors the environment's API index and filters nothing.** A dtctl-side filter would have to hard-code which APIs to conceal, and in an open-source tool that list *is* the disclosure. Resolution consults only what the index returned — never synthesize a candidate path from a name and retry it, which would turn a name lookup into an existence oracle.
 2. **The HTTP method never decides the safety gate.** `resapi.Classify` takes the stricter of the method floor and the specification's declared scope; POST's floor is `OperationRead`, because plenty of read-only endpoints are POSTs. Unresolvable → `OperationDelete`. There is deliberately no flag to assert an operation.
-3. **`exec api` should not end up as the integration target.** That is advice about where an integration belongs (a native command, with `dtctl get apis --uncovered` as the backlog), not a statement about its stability contract: `exec api` and `exec dql` are `stable`, so the command's shape is additive-only like any other stable command, and what it reaches is whatever the environment's APIs offer (#544). The constraints that back the advice are real: it stays `Hidden` (present in `dtctl commands --full` via `unadvertisedResources` in `pkg/commands/listing.go`, absent from `--help` and the compact catalogs), it names the native command whenever one covers the path, and no command profile grants it.
+3. **`exec api` should not end up as the integration target.** That is advice about where an integration belongs (a native command, with `dtctl get apis --uncovered` as the backlog), not a statement about its stability contract: `exec api` is `stable`, so the command's shape is additive-only like any other stable command, and what it reaches is whatever the environment's APIs offer (#544). The constraints that back the advice are real: it stays `Hidden` (present in `dtctl commands --full` via `unadvertisedResources` in `pkg/commands/listing.go`, absent from `--help` and the compact catalogs), it names the native command whenever one covers the path, and no command profile grants it.
 4. **No committed artifact names a non-public API.** Help text, examples, golden files, and E2E fixtures are synthetic; live tests assert invariants of the mechanism, never a list of expected APIs.
 
 ## Design Principles
@@ -534,14 +558,16 @@ to add.
 A command that asks for confirmation on stdin is declared too, with the flags
 that skip the prompt: `markPrompts(c, "yes", "dry-run")` (`"force"`,
 `"confirm"`). List `"dry-run"` only when the dry run returns *before* the
-question; `delete breakpoint` and `delete scheduling-rule` ask first, so theirs
-is not listed. A command that asks only for a single argument (`restore trash`)
+question; `delete scheduling-rule` asks first, so it is not listed there. Ask
+through `confirm`/`confirmDeletion`/`confirmDataDeletion` (`cmd/confirm.go`),
+never `pkg/prompt` directly: they put the question on stderr, so stdout stays
+the result. A command that asks only for a single argument (`restore trash`)
 uses `markPromptsOneArgument`. Without an answer the command cancels itself and
 exits 0, so Parse reports it as reading input unless a skip flag, `--plain` or
 `--agent` is given. A group whose own `RunE` only refuses a missing or unknown subcommand
 (anything other than `requireSubcommand` itself) is marked with
 `markRefusalOnly(c)`, so Parse keeps the refusal instead of recording a run.
-*Guard*: `go test ./cmd/ -run 'TestPromptCallSitesAreKnown|TestPromptingCommandsAreDeclared|TestParseKeepsAGroupsDeclaredRefusal'`
+*Guard*: `go test ./cmd/ -run 'TestPromptCallSitesAreKnown|TestConfirmPromptsUseSharedHelpers|TestPromptingCommandsAreDeclared|TestParseKeepsAGroupsDeclaredRefusal'`
 
 The test is **whose file is it**: a path the *user named* (`-f`, `--file`,
 `--data-file`, a query file, a file to `diff`, an `apply --write-id` writeback)

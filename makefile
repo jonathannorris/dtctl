@@ -144,7 +144,7 @@ lint:
 # Run strict linter (matches CI behavior — zero tolerance)
 lint-strict:
 	@echo "Checking goimports formatting..."
-	@goimports_output=$$(goimports -local github.com/dynatrace-oss -l .); \
+	@goimports_output=$$(goimports -local github.com/Dynatrace/dtctl -l .); \
 	if [ -n "$$goimports_output" ]; then \
 		echo "The following files are not properly formatted:"; \
 		echo "$$goimports_output"; \
@@ -169,7 +169,7 @@ check: lint-strict security-scan
 # Format code (goimports runs path-based, so it also covers the sdk module)
 fmt:
 	@go fmt ./...
-	@goimports -local github.com/dynatrace-oss -w .
+	@goimports -local github.com/Dynatrace/dtctl -w .
 
 # Markdown linting
 markdownlint:
@@ -194,11 +194,13 @@ markdownlint-fix:
 # .github/workflows/docs-generate.yml) fails a PR only if that managed block is
 # checked in stale. Requires python3; does not need dtctl on PATH (invokes
 # ./bin/dtctl directly) and needs no auth (commands --full is a static dump).
+# --no-agent: inside an AI agent's shell dtctl would otherwise wrap the catalog
+# in the agent envelope and every generated table would come out empty (#867).
 docs-generate: build
 	@echo "Generating reference docs from dtctl's command catalog..."
 	@tmpdir=$$(mktemp -d) && \
 	trap 'rm -rf "$$tmpdir"' EXIT && \
-	./bin/dtctl commands --full -o json > "$$tmpdir/commands-full.json" && \
+	./bin/dtctl commands --full -o json --no-agent > "$$tmpdir/commands-full.json" && \
 	python3 scripts/gen-docs/gen_all.py "$$tmpdir/commands-full.json" docs && \
 	echo "Wrote docs/resources/*.md, docs/COMMANDS.md, docs/TOKEN_SCOPES.md, and scripts/gen-docs/INDEX.md"
 

@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/output"
+	"github.com/Dynatrace/dtctl/pkg/resources/resolver"
 	"github.com/Dynatrace/dtctl/pkg/resources/workflow"
 	"github.com/Dynatrace/dtctl/pkg/stability"
 )
@@ -18,7 +19,7 @@ var describeWorkflowCmd = newDescribeWorkflowCmd()
 
 func newDescribeWorkflowCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:     "workflow <workflow-id>",
+		Use:     "workflow <workflow-id-or-name>",
 		Aliases: []string{"wf"},
 		Short:   "Show details of a workflow",
 		Long: `Show detailed information about a workflow including triggers, tasks, and recent executions.
@@ -26,19 +27,24 @@ func newDescribeWorkflowCmd() *cobra.Command {
 Examples:
   # Describe a workflow
   dtctl describe workflow <workflow-id>
+  dtctl describe workflow "My Workflow"
   dtctl describe wf <workflow-id>
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			workflowID := args[0]
-
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
 				return err
 			}
 
-			handler := workflow.NewHandler(c)
-			execHandler := workflow.NewExecutionHandler(c)
+			// Resolve a name to its ID, as get/edit/delete/history/restore do.
+			workflowID, err := resolver.NewResolver(c).WithWorkflowAdminAccess(adminAccessRequested(cmd)).ResolveID(resolver.TypeWorkflow, args[0])
+			if err != nil {
+				return err
+			}
+
+			handler := workflow.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
+			execHandler := workflow.NewExecutionHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get workflow details
 			wf, err := handler.Get(workflowID)
@@ -47,7 +53,7 @@ Examples:
 			}
 
 			// For table output, show detailed human-readable information
-			if outputFormat(cmdContext(cmd)) == "table" {
+			if humanView(cmdContext(cmd)) {
 				execList, err := execHandler.List(workflow.ExecutionFilters{WorkflowID: workflowID}, 10)
 				if err != nil {
 					execList = nil
@@ -62,6 +68,7 @@ Examples:
 			return printer.Print(wf)
 		},
 	}
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
 	return c
 }
@@ -207,7 +214,7 @@ Examples:
   dtctl describe workflow-execution <execution-id>
   dtctl describe wfe <execution-id>
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			executionID := args[0]
 
@@ -216,7 +223,7 @@ Examples:
 				return err
 			}
 
-			handler := workflow.NewExecutionHandler(c)
+			handler := workflow.NewExecutionHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get execution details
 			exec, err := handler.Get(executionID)
@@ -231,7 +238,7 @@ Examples:
 			}
 
 			// For table output, show detailed human-readable information
-			if outputFormat(cmdContext(cmd)) == "table" {
+			if humanView(cmdContext(cmd)) {
 				const w = 12
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "ID:", w, "%s", exec.ID)
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "Workflow:", w, "%s", exec.Workflow)
@@ -278,6 +285,7 @@ Examples:
 			return printer.Print(exec)
 		},
 	}
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
 	return c
 }

@@ -12,11 +12,12 @@ Operate `dtctl`, the kubectl-style CLI for Dynatrace. Pattern: `dtctl <verb> <re
 Run once to establish context, permissions, and the command catalog:
 
 ```bash
+dtctl version                           # the binary on PATH (a stale one can shadow a newer install)
 dtctl commands                          # compact overview: verbs, resources, subcommands (TOON default)
 # dtctl commands --brief                 # + mutating/access/scopes + flag types
 # dtctl commands --full                  # exhaustive catalog: descriptions, flag defaults, global flags
 dtctl config current-context            # active context
-dtctl config describe-context $(dtctl config current-context) --plain  # env URL + safety level
+dtctl config describe-context "$(dtctl config current-context --no-agent)" --plain  # env URL + safety level
 dtctl auth status --plain               # token type (OAuth vs API/platform) + safety level
 dtctl inventory                         # what data exists HERE: fetchable objects, buckets, entity census, capabilities
 ```
@@ -52,7 +53,7 @@ Resources and aliases are discoverable via `dtctl commands` (run at init). They 
 
 | Verb | Example |
 |------|---------|
-| get / describe | `dtctl get workflows --mine` · `dtctl describe workflow <id>` |
+| get / describe | `dtctl get workflows --mine` · `dtctl describe workflow <id-or-name>` |
 | apply / edit / delete | `dtctl apply -f wf.yaml --set env=prod` · `dtctl delete workflow <id>` |
 | exec | `dtctl exec function <id> --payload '{...}'` · `dtctl exec analyzer <id> --input '{...}'` (also workflow, copilot) |
 | exec profiling | `dtctl exec profiling hotspots PROCESS-xxx` · `dtctl exec profiling allocations PROCESS-xxx` (allocation pressure, not live heap; survived bytes are bytes × GCs survived, not a size). Reach for it when the question is *why* code is slow, busy, blocked or growing: hot methods, lock/IO waits behind low CPU, a slow endpoint (`--leaf-type service`), background CPU, a memory leak suspect. Metrics show *that*; profiling shows *which code*. (Experimental code-level profiling of a process, not a SERVICE: map a service to its processes first; folded stacks with per-stack running/lock/io/wait; `--view functions` ranks functions by self/total time summed over all stacks (use it for "which function is hot"), `--focus <function>` shows its callers and callees; optional `--leaf-type total\|service\|background`, `--app-only`, `--limit`, `--default-timeframe-start 'now()-1d'`; window at most 2h; `-o json` gives the same rows) |
@@ -134,6 +135,8 @@ cron: "{{.schedule | default "0 0 * * *"}}"
 ```
 `dtctl apply -f file.yaml --set environment=prod --set schedule="0 6 * * *"`
 
+A variable with no `--set` and no `default` is an error, and so is a `--set` the template does not use.
+
 ## Dashboards
 
 Create/update: `dtctl apply -f dashboard.yaml`. Export for reference: `dtctl get dashboard <id> -o yaml --plain`. Full schema + visualizationSettings: [references/resources/dashboards.md](references/resources/dashboards.md).
@@ -159,7 +162,7 @@ Gotchas: set `davis.enabled: false` on data tiles; `makeTimeseries` for log/span
 
 ## Permissions & safety
 
-- Verify before mutating: `dtctl auth can-i <verb> <resource>`. Scopes: [TOKEN_SCOPES.md](https://github.com/Dynatrace/dtctl/blob/main/docs/TOKEN_SCOPES.md).
+- Verify before mutating: append `--check-scopes` to the exact command. It prints the required vs. granted token scopes and exits without running it: `ok`, `insufficient_scope` (exit 5), or `unknown` when dtctl can't verify: the token's scopes aren't readable (API/platform token, no context), or the command's scopes depend on its input (`apply`; `exec api` when the environment's API spec gives no scope for the path). Then preview with `--dry-run` where the command's `--help` lists it, or have the API validate a settings object without saving: `dtctl create settings -f <file> --schema <id> --scope <scope> --validate-only`. None of these applies the safety level. Scopes: [TOKEN_SCOPES.md](https://github.com/Dynatrace/dtctl/blob/main/docs/TOKEN_SCOPES.md).
 - Destructive ops may be blocked by safety level — switch with `dtctl config use-context <name>`, or raise the level when creating the context.
 - Prefer `get`/`describe` first; `--mine` scopes to resources you own; `--plain` for all machine consumption.
 

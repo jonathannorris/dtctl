@@ -542,13 +542,74 @@ func TestScopesForInvocation_FlagValueSelectsScopes(t *testing.T) {
 	require.Contains(t, got, "document:environment-shares:write")
 }
 
-func TestScopesForInvocation_UnlistedCommandIsUnchanged(t *testing.T) {
-	cmd, _, err := rootCmd.Find([]string{"delete", "workflow"})
+// TestScopesForInvocation_WorkflowAdminAccess pins #700: the workflow
+// commands' --admin-access sends adminAccess=true, which the Automation API
+// refuses with 403 "Only admins can request admin access." unless the token
+// carries automation:workflows:admin.
+func TestScopesForInvocation_WorkflowAdminAccess(t *testing.T) {
+	cmd, _, err := rootCmd.Find([]string{"edit", "workflow"})
 	require.NoError(t, err)
-	got, req := scopesForInvocation(cmd, "delete", "workflow")
-	want, wantReq := requiredScopesFor("delete", "workflow")
+
+	base, req := scopesForInvocation(cmd, "edit", "workflow")
+	require.Equal(t, scopeRequirementKnown, req)
+	require.NotContains(t, base, auth.WorkflowAdminScope,
+		"a plain edit workflow does not use admin access")
+
+	withFlagSet(t, cmd, "admin-access", "true")
+	got, req := scopesForInvocation(cmd, "edit", "workflow")
+	require.Equal(t, scopeRequirementKnown, req)
+	require.Contains(t, got, auth.WorkflowAdminScope)
+	require.Subset(t, got, base, "flag scopes are additive, not a replacement")
+}
+
+func TestScopesForInvocation_UnlistedCommandIsUnchanged(t *testing.T) {
+	cmd, _, err := rootCmd.Find([]string{"delete", "slo"})
+	require.NoError(t, err)
+	got, req := scopesForInvocation(cmd, "delete", "slo")
+	want, wantReq := requiredScopesFor("delete", "slo")
 	require.Equal(t, want, got)
 	require.Equal(t, wantReq, req)
+}
+
+// TestCopilotChatRequiresConversationScope holds exec copilot, which runs a
+// call itself, to its own scope although its resource is not in the verb's
+// resource list; a group that only asks for a subcommand stays scope-free.
+func TestCopilotChatRequiresConversationScope(t *testing.T) {
+	for args, want := range map[string][]string{
+		"exec copilot": {"davis-copilot:conversations:execute"},
+		"create aws":   nil,
+		"get gcp":      nil,
+	} {
+		cmd, _, err := rootCmd.Find(strings.Fields(args))
+		require.NoError(t, err, args)
+		verb, resource := verbResource(cmd)
+		got, req := scopesForInvocation(cmd, verb, resource)
+		if want == nil {
+			require.Equal(t, scopeRequirementNone, req, args)
+			continue
+		}
+		require.Equal(t, scopeRequirementKnown, req, args)
+		require.Equal(t, want, got, args)
+	}
+}
+
+// TestCopilotSkillsRequireTheirOwnScope holds the CoPilot skills under exec
+// copilot to the scope each operation declares, not the conversation scope
+// of their parent: --check-scopes finds a command nested below a resource by
+// its whole path.
+func TestCopilotSkillsRequireTheirOwnScope(t *testing.T) {
+	for skill, want := range map[string]string{
+		"nl2dql":          "davis-copilot:nl2dql:execute",
+		"dql2nl":          "davis-copilot:dql2nl:execute",
+		"document-search": "davis-copilot:document-search:execute",
+	} {
+		cmd, _, err := rootCmd.Find([]string{"exec", "copilot", skill})
+		require.NoError(t, err, skill)
+		verb, resource := verbResource(cmd)
+		got, req := scopesForInvocation(cmd, verb, resource)
+		require.Equal(t, scopeRequirementKnown, req, skill)
+		require.Equal(t, []string{want}, got, skill)
+	}
 }
 
 func TestScopePreflight_FlagScopeReachesTheVerdict(t *testing.T) {
@@ -562,7 +623,7 @@ func TestScopePreflight_FlagScopeReachesTheVerdict(t *testing.T) {
 		require.True(t, skip)
 		require.NoError(t, preErr)
 	})
-	require.Contains(t, out, `"status": "ok"`)
+	require.Contains(t, out, `"status":"ok"`)
 
 	// ...and insufficient for the same command with --admin-access.
 	withFlagSet(t, cmd, "admin-access", "true")
@@ -716,4 +777,74 @@ func TestUnshareScopesFollowItsFlags(t *testing.T) {
 		require.Equal(t, scopeRequirementKnown, req, "--%s", c.flag)
 		require.ElementsMatch(t, append(slices.Clone(base), c.extra), got, "--%s", c.flag)
 	}
+}
+
+// TestLoginScopeAdvice_ProjectLoginLeavesTheScopeOut: in a project directory
+// the login requests only the scopes of the enforced level that the token's
+// global binding requests too. For a scope it leaves out, "log in again" is
+// advice that never works: every login there leaves it out again.
+func TestLoginScopeAdvice_ProjectLoginLeavesTheScopeOut(t *testing.T) {
+	const (
+		envURL  = "https://abc12345.apps.dynatrace.com"
+		leftOut = "storage:user.events:read" // readonly requests it, readwrite-mine does not
+		kept    = "storage:logs:read"        // both request it
+	)
+	load := func(t *testing.T, bound, declared config.SafetyLevel) *config.Config {
+		t.Helper()
+		setupLoginProject(t,
+			loginConfigYAML("prod", loginTestContext{"prod", envURL, "prod-oauth", bound}),
+			loginConfigYAML("project", loginTestContext{"project", envURL, "prod-oauth", declared}))
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if !cfg.IsLocal() {
+			t.Fatal("the project config was not picked up")
+		}
+		return cfg
+	}
+
+	t.Run("a scope the login leaves out", func(t *testing.T) {
+		cfg := load(t, config.SafetyLevelReadWriteMine, config.SafetyLevelReadOnly)
+		advice := strings.Join(loginScopeAdvice(cfg, []string{leftOut}), "\n")
+		if strings.Contains(advice, "run 'dtctl auth login' again") {
+			t.Errorf("the advice says to log in again:\n%s", advice)
+		}
+		want := `OAuth login: in this project directory 'dtctl auth login' does not request ` + leftOut + `, because the global binding of token "prod-oauth" (readwrite-mine) does not. Logging in again here does not add it`
+		if advice != want {
+			t.Errorf("advice = %q\nwant     %q", advice, want)
+		}
+	})
+
+	t.Run("a left-out scope next to a requested one names the left-out one only", func(t *testing.T) {
+		cfg := load(t, config.SafetyLevelReadWriteMine, config.SafetyLevelReadOnly)
+		advice := strings.Join(loginScopeAdvice(cfg, []string{kept, leftOut}), "\n")
+		if !strings.Contains(advice, "does not request "+leftOut+",") || strings.Contains(advice, "run 'dtctl auth login' again") {
+			t.Errorf("advice = %q", advice)
+		}
+	})
+
+	t.Run("a scope the login requests", func(t *testing.T) {
+		cfg := load(t, config.SafetyLevelReadWriteMine, config.SafetyLevelReadOnly)
+		advice := strings.Join(loginScopeAdvice(cfg, []string{kept}), "\n")
+		if !strings.Contains(advice, "run 'dtctl auth login' again") {
+			t.Errorf("advice = %q, want the log-in-again advice", advice)
+		}
+	})
+
+	t.Run("under a readonly binding nothing is left out", func(t *testing.T) {
+		cfg := load(t, config.SafetyLevelReadOnly, config.SafetyLevelReadOnly)
+		advice := strings.Join(loginScopeAdvice(cfg, []string{leftOut}), "\n")
+		if !strings.Contains(advice, "run 'dtctl auth login' again") {
+			t.Errorf("advice = %q, want the log-in-again advice", advice)
+		}
+	})
+
+	t.Run("a scope the level does not request keeps its own advice", func(t *testing.T) {
+		cfg := load(t, config.SafetyLevelReadWriteMine, config.SafetyLevelReadOnly)
+		advice := strings.Join(loginScopeAdvice(cfg, []string{"document:documents:write"}), "\n")
+		if !strings.Contains(advice, `the readonly safety level of context "project" does not request document:documents:write`) {
+			t.Errorf("advice = %q", advice)
+		}
+	})
 }

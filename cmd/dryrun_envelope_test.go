@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -147,7 +148,7 @@ func TestCloudMonitoringToggleDryRuns(t *testing.T) {
 		details map[string]string
 	}{
 		{
-			argv: []string{"enable", "aws", "monitoring", "--name", "mon-1", "--roleArn", "arn:aws:iam::123456789012:role/r"},
+			argv: []string{"enable", "aws", "monitoring", "--name", "mon-1", "--role-arn", "arn:aws:iam::123456789012:role/r"},
 			verb: "enable",
 			human: "Dry run: would resolve AWS monitoring config \"mon-1\"\n" +
 				"Dry run: would update linked AWS connection roleArn=\"arn:aws:iam::123456789012:role/r\"\n" +
@@ -155,7 +156,7 @@ func TestCloudMonitoringToggleDryRuns(t *testing.T) {
 			details: map[string]string{"monitoring_config": "mon-1", "role_arn": "arn:aws:iam::123456789012:role/r"},
 		},
 		{
-			argv: []string{"enable", "gcp", "monitoring", "mon-1", "--serviceAccountId", "sa@example.invalid"},
+			argv: []string{"enable", "gcp", "monitoring", "mon-1", "--service-account-id", "sa@example.invalid"},
 			verb: "enable",
 			human: "Dry run: would resolve GCP monitoring config \"mon-1\"\n" +
 				"Dry run: would update linked GCP connection with service account \"sa@example.invalid\"\n" +
@@ -163,7 +164,7 @@ func TestCloudMonitoringToggleDryRuns(t *testing.T) {
 			details: map[string]string{"monitoring_config": "mon-1", "service_account_id": "sa@example.invalid"},
 		},
 		{
-			argv: []string{"enable", "azure", "monitoring", "--name", "mon-1", "--directoryId", "dir-1", "--applicationId", "app-1"},
+			argv: []string{"enable", "azure", "monitoring", "--name", "mon-1", "--directory-id", "dir-1", "--application-id", "app-1"},
 			verb: "enable",
 			human: "Dry run: would resolve Azure monitoring config \"mon-1\"\n" +
 				"Dry run: would update linked Azure connection directoryId=\"dir-1\" applicationId=\"app-1\"\n" +
@@ -257,6 +258,23 @@ func TestCreateDocumentDryRun_BothRenderings(t *testing.T) {
 		"tiles":       "2",
 	}, plan.Result.Details)
 	require.Equal(t, strings.TrimRight(human, "\n"), plan.Result.Message)
+}
+
+// The hand-written wrapper takes the markdown path from its own "type" and
+// uploads its "content" string, named by its "name" -- not the whole object.
+func TestCreateDocumentDryRun_MarkdownWrapperUploadsContent(t *testing.T) {
+	newMockEnvironmentAt(t, "readonly")
+
+	const body = "# Team strategy\n\nSome **markdown**.\n"
+	wrapper := `{"type":"markdown","name":"Strategy","content":"# Team strategy\n\nSome **markdown**.\n"}`
+	code, out, errOut := runDryRun(t, strings.NewReader(wrapper),
+		"create", "document", "-f", "-", "--dry-run", "--agent")
+	require.Zero(t, code, errOut)
+	plan := decodeDryRun(t, out)
+	require.Equal(t, "markdown", plan.Result.Details["type"])
+	require.Equal(t, "Strategy", plan.Result.Details["name"])
+	require.Equal(t, "text/markdown", plan.Result.Details["contentType"])
+	require.Equal(t, strconv.Itoa(len(body)), plan.Result.Details["size"])
 }
 
 const syntheticDetectorYAML = `title: Synthetic detector

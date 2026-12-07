@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Dynatrace/dtctl/pkg/apply"
 	"github.com/Dynatrace/dtctl/pkg/client"
+	"github.com/Dynatrace/dtctl/pkg/output"
 	"github.com/Dynatrace/dtctl/pkg/resources/awsmonitoringconfig"
 	"github.com/Dynatrace/dtctl/pkg/resources/azuremonitoringconfig"
 	"github.com/Dynatrace/dtctl/pkg/resources/gcpmonitoringconfig"
@@ -25,11 +27,13 @@ import (
 // unmodelledCloudFixtures are monitoring configurations that carry every
 // property the da-* schemas define and dtctl's typed structs do not model
 // (issues #516 and #608), plus an unknown member inside a list element and an
-// explicit false/null where the difference to "absent" matters. Values are
-// synthetic.
+// explicit false/null where the difference to "absent" matters. The gcp
+// fixture also has a credential without a serviceAccount: the schema rejects
+// an empty one, so it must stay absent on the way back. Values are synthetic.
 //
 // preserved lists the paths every typed read-modify-write must send back
-// exactly as the server returned them.
+// exactly as the server returned them; absent lists the paths it must not
+// send at all.
 var unmodelledCloudFixtures = []struct {
 	cloud     string
 	baseAPI   string
@@ -37,6 +41,7 @@ var unmodelledCloudFixtures = []struct {
 	name      string
 	doc       string
 	preserved []string
+	absent    []string
 }{
 	{
 		cloud:   "aws",
@@ -138,7 +143,7 @@ var unmodelledCloudFixtures = []struct {
 				"dtAttributes": {"costCenter": "synthetic"},
 				"featureSets": ["compute_engine_essential"],
 				"googleCloud": {
-					"credentials": [{"description": "c", "enabled": false, "connectionId": "conn-1", "serviceAccount": "sa@example-project.iam.gserviceaccount.invalid", "futureCredentialField": "kept"}],
+					"credentials": [{"description": "c", "enabled": false, "connectionId": "conn-1", "serviceAccount": "sa@example-project.iam.gserviceaccount.invalid", "futureCredentialField": "kept"}, {"description": "c2", "enabled": true, "connectionId": "conn-2"}],
 					"locationFiltering": ["us-central1"],
 					"observabilityScopesEnabled": false,
 					"logsConfiguration": {"enabled": true, "locations": [{"location": "us-central1"}]},
@@ -157,7 +162,11 @@ var unmodelledCloudFixtures = []struct {
 			"value.googleCloud.tenantInstanceId",
 			"value.googleCloud.observabilityScopesEnabled",
 			"value.googleCloud.credentials.0.futureCredentialField",
+			"value.googleCloud.credentials.0.serviceAccount",
 			"value.googleCloud.futureRatio",
+		},
+		absent: []string{
+			"value.googleCloud.credentials.1.serviceAccount",
 		},
 	},
 }
@@ -280,44 +289,41 @@ func TestCloudMonitoringReadModifyWriteKeepsUnmodelledFields(t *testing.T) {
 		name  string
 		cloud string
 		cmd   *cobra.Command
-		setup func(name string)
+		setup func() // flags beyond the positional <id-or-name>
 		check func(t *testing.T, sent map[string]any)
 	}{
 		{name: "enable aws monitoring", cloud: "aws", cmd: enableAWSMonitoringCmd,
-			setup: func(n string) { _ = enableAWSMonitoringCmd.Flags().Set("name", n) },
+			setup: func() {},
 			check: func(t *testing.T, sent map[string]any) { assertPathEquals(t, sent, "value.enabled", true) }},
 		{name: "enable azure monitoring", cloud: "azure", cmd: enableAzureMonitoringCmd,
-			setup: func(n string) { _ = enableAzureMonitoringCmd.Flags().Set("name", n) },
+			setup: func() {},
 			check: func(t *testing.T, sent map[string]any) { assertPathEquals(t, sent, "value.enabled", true) }},
 		{name: "enable gcp monitoring", cloud: "gcp", cmd: enableGCPMonitoringCmd,
-			setup: func(n string) { _ = enableGCPMonitoringCmd.Flags().Set("name", n) },
+			setup: func() {},
 			check: func(t *testing.T, sent map[string]any) { assertPathEquals(t, sent, "value.enabled", true) }},
 		{name: "disable aws monitoring", cloud: "aws", cmd: disableAWSMonitoringCmd,
-			setup: func(n string) { _ = disableAWSMonitoringCmd.Flags().Set("name", n) }},
+			setup: func() {}},
 		{name: "disable azure monitoring", cloud: "azure", cmd: disableAzureMonitoringCmd,
-			setup: func(n string) { _ = disableAzureMonitoringCmd.Flags().Set("name", n) }},
+			setup: func() {}},
 		{name: "disable gcp monitoring", cloud: "gcp", cmd: disableGCPMonitoringCmd,
-			setup: func(n string) { _ = disableGCPMonitoringCmd.Flags().Set("name", n) }},
+			setup: func() {}},
 		{name: "update aws monitoring", cloud: "aws", cmd: updateAWSMonitoringConfigCmd,
-			setup: func(n string) {
-				_ = updateAWSMonitoringConfigCmd.Flags().Set("name", n)
+			setup: func() {
 				_ = updateAWSMonitoringConfigCmd.Flags().Set("regions", "us-east-1,eu-central-1")
 			},
 			check: func(t *testing.T, sent map[string]any) {
 				assertPathEquals(t, sent, "value.aws.regionFiltering", []any{"us-east-1", "eu-central-1"})
 			}},
 		{name: "update azure monitoring", cloud: "azure", cmd: updateAzureMonitoringConfigCmd,
-			setup: func(n string) {
-				_ = updateAzureMonitoringConfigCmd.Flags().Set("name", n)
-				_ = updateAzureMonitoringConfigCmd.Flags().Set("locationFiltering", "eastus,westeurope")
+			setup: func() {
+				_ = updateAzureMonitoringConfigCmd.Flags().Set("locations", "eastus,westeurope")
 			},
 			check: func(t *testing.T, sent map[string]any) {
 				assertPathEquals(t, sent, "value.azure.locationFiltering", []any{"eastus", "westeurope"})
 			}},
 		{name: "update gcp monitoring", cloud: "gcp", cmd: updateGCPMonitoringConfigCmd,
-			setup: func(n string) {
-				_ = updateGCPMonitoringConfigCmd.Flags().Set("name", n)
-				_ = updateGCPMonitoringConfigCmd.Flags().Set("locationFiltering", "us-central1,europe-west1")
+			setup: func() {
+				_ = updateGCPMonitoringConfigCmd.Flags().Set("locations", "us-central1,europe-west1")
 			},
 			check: func(t *testing.T, sent map[string]any) {
 				assertPathEquals(t, sent, "value.googleCloud.locationFiltering", []any{"us-central1", "europe-west1"})
@@ -338,11 +344,11 @@ func TestCloudMonitoringReadModifyWriteKeepsUnmodelledFields(t *testing.T) {
 			})
 			gFlags.dryRun = false
 			resetCloudFlagVars()
-			tc.setup(fx.name)
+			tc.setup()
 
 			var runErr error
 			out := capturePlatformStdout(t, func() {
-				runErr = tc.cmd.RunE(tc.cmd, nil)
+				runErr = tc.cmd.RunE(tc.cmd, []string{fx.name})
 			})
 			if runErr != nil {
 				t.Fatalf("%s failed: %v\n%s", tc.name, runErr, out)
@@ -350,6 +356,7 @@ func TestCloudMonitoringReadModifyWriteKeepsUnmodelledFields(t *testing.T) {
 
 			sent := srv.lastPut(t, fx.baseAPI+"/"+fx.id)
 			assertPreserved(t, fx.doc, sent, fx.preserved)
+			assertAbsent(t, sent, fx.absent)
 			if fx.cloud == "gcp" {
 				raw := srv.lastPutRaw(t, fx.baseAPI+"/"+fx.id)
 				if !strings.Contains(string(raw), `"futureCounter":9007199254740993`) {
@@ -396,15 +403,16 @@ func TestCloudMonitoringGetYAMLApplyKeepsUnmodelledFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fixture does not decode: %v", err)
 			}
-			rendered, err := yaml.Marshal(typed)
-			if err != nil {
+			var buf bytes.Buffer
+			if err := output.NewPrinterWithWriter("yaml", &buf).Print(typed); err != nil {
 				t.Fatalf("yaml encode: %v", err)
 			}
+			rendered := buf.Bytes()
 
-			// The modelled keys keep the reflected lowercase names stable
-			// commands have always printed; unmodelled members are added
-			// under their API names.
-			for _, want := range []string{"objectid: " + fx.id, "description: " + fx.name, "dtAttributes:", "tenantInstanceId: null"} {
+			// YAML names every key as JSON does (#623): modelled fields
+			// under their json tags, unmodelled members under their API
+			// names.
+			for _, want := range []string{"objectId: " + fx.id, "description: " + fx.name, "dtAttributes:", "tenantInstanceId: null"} {
 				if !strings.Contains(string(rendered), want) {
 					t.Errorf("yaml output lacks %q:\n%s", want, rendered)
 				}
@@ -420,6 +428,7 @@ func TestCloudMonitoringGetYAMLApplyKeepsUnmodelledFields(t *testing.T) {
 
 			sent := srv.lastPut(t, fx.baseAPI+"/"+fx.id)
 			assertPreserved(t, fx.doc, sent, fx.preserved)
+			assertAbsent(t, sent, fx.absent)
 			assertNoCaseDuplicates(t, "", sent)
 
 			// An integer above 2^53 must reach the API as the same token; a
@@ -431,6 +440,72 @@ func TestCloudMonitoringGetYAMLApplyKeepsUnmodelledFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func assertAbsent(t *testing.T, sent map[string]any, paths []string) {
+	t.Helper()
+	for _, p := range paths {
+		if got, present := jsonPath(t, sent, p); present {
+			t.Errorf("%s = %#v was sent, want it absent", p, got)
+		}
+	}
+}
+
+// TestCloudMonitoringLegacyLowercaseYAMLStillApplies: YAML saved from a dtctl
+// that printed reflected lowercase keys (objectid, deploymentregion) still
+// applies. apply decodes into the typed structs with encoding/json, which
+// matches member names case-insensitively, so each lowercase key fills its
+// modelled field instead of travelling on as an unknown member.
+func TestCloudMonitoringLegacyLowercaseYAMLStillApplies(t *testing.T) {
+	srv := newPutRecordingServer(t)
+	c, err := client.NewForTesting(srv.URL, "test-token")
+	if err != nil {
+		t.Fatalf("client.NewForTesting: %v", err)
+	}
+	c.HTTP().SetRetryCount(0)
+
+	for _, fx := range unmodelledCloudFixtures {
+		t.Run(fx.cloud, func(t *testing.T) {
+			var generic map[string]any
+			if err := json.Unmarshal([]byte(fx.doc), &generic); err != nil {
+				t.Fatalf("fixture does not decode: %v", err)
+			}
+			legacy, err := yaml.Marshal(lowercaseKeys(generic))
+			if err != nil {
+				t.Fatalf("yaml encode: %v", err)
+			}
+			if !strings.Contains(string(legacy), "objectid: "+fx.id) {
+				t.Fatalf("fixture is not in the legacy shape:\n%s", legacy)
+			}
+
+			if _, err := apply.NewApplier(c).Apply(legacy, apply.ApplyOptions{}); err != nil {
+				t.Fatalf("apply of legacy lowercase yaml failed: %v\n%s", err, legacy)
+			}
+			sent := srv.lastPut(t, fx.baseAPI+"/"+fx.id)
+			assertNoCaseDuplicates(t, "", sent)
+			assertPathEquals(t, sent, "value.description", fx.name)
+		})
+	}
+}
+
+// lowercaseKeys lowercases every object key, the way yaml.v3 reflection used
+// to print json-tagged struct fields.
+func lowercaseKeys(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, child := range t {
+			out[strings.ToLower(k)] = lowercaseKeys(child)
+		}
+		return out
+	case []any:
+		for i, child := range t {
+			t[i] = lowercaseKeys(child)
+		}
+		return t
+	default:
+		return v
 	}
 }
 

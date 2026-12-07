@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -18,6 +19,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Dynatrace/dtctl/pkg/apply"
+	"github.com/Dynatrace/dtctl/pkg/auth"
 	"github.com/Dynatrace/dtctl/pkg/client"
 	"github.com/Dynatrace/dtctl/pkg/config"
 	"github.com/Dynatrace/dtctl/pkg/diagnostic"
@@ -30,10 +32,12 @@ import (
 	"github.com/Dynatrace/dtctl/sdk/httpclient"
 )
 
-// TestBuildSpanName verifies that buildSpanName correctly extracts the verb and
-// resource from a variety of command-line argument slices, including those with
-// leading global flags and their values.
+// TestBuildSpanName verifies that buildSpanName names the command the
+// arguments resolve to, skipping leading global flags and their values, and
+// never includes an argument: the span name is exported wherever the trace
+// goes, and a positional argument can be a query, an id or a path.
 func TestBuildSpanName(t *testing.T) {
+	root := newCommandTree(withInvocation(context.Background(), &invocation{concurrent: true})).root
 	tests := []struct {
 		args []string
 		want string
@@ -68,10 +72,20 @@ func TestBuildSpanName(t *testing.T) {
 		{[]string{"get", "-o"}, "dtctl get"},
 		// Short value-taking flag followed by another flag (not a value).
 		{[]string{"-o", "--plain", "get", "workflows"}, "dtctl get workflows"},
+		// An alias is named by its command.
+		{[]string{"get", "wf"}, "dtctl get workflows"},
+		// A positional argument is never part of the name, whatever it holds:
+		// the query of a query, the id of a get, the path of exec api.
+		{[]string{"query", `fetch logs | filter content == "secret-literal"`}, "dtctl query"},
+		{[]string{"--plain", "query", "fetch logs"}, "dtctl query"},
+		{[]string{"get", "workflow", "wf-123"}, "dtctl get workflows"},
+		{[]string{"exec", "api", "/platform/x?token=abc"}, "dtctl exec api"},
+		// Arguments that name no command are not echoed either.
+		{[]string{"secret-not-a-command"}, "dtctl"},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("args=%v", tt.args), func(t *testing.T) {
-			got := buildSpanName(tt.args)
+			got := buildSpanName(root, tt.args)
 			if got != tt.want {
 				t.Errorf("buildSpanName(%v) = %q, want %q", tt.args, got, tt.want)
 			}
@@ -421,6 +435,8 @@ func TestGlobalFlags_ChunkSize(t *testing.T) {
 
 // TestNewPrinter tests the NewPrinter helper function
 func TestNewPrinter(t *testing.T) {
+	origFormat, origPlain := gFlags.outputFormat, gFlags.plainMode
+	t.Cleanup(func() { gFlags.outputFormat, gFlags.plainMode = origFormat, origPlain })
 	tests := []struct {
 		name         string
 		outputFormat string
@@ -507,10 +523,12 @@ func TestInitConfig(t *testing.T) {
 // explicit non-JSON format must still opt out.
 func TestAgentModeAutoDetectWithExplicitJSON(t *testing.T) {
 	origAgent, origNoAgent, origOutput := agentMode(context.Background()), noAgent(context.Background()), outputFormat(context.Background())
+	origPlain := plainMode(context.Background())
 	outputFlag := rootCmd.PersistentFlags().Lookup("output")
 	origChanged := outputFlag.Changed
 	defer func() {
 		gFlags.agentMode, gFlags.noAgent, gFlags.outputFormat = origAgent, origNoAgent, origOutput
+		gFlags.plainMode = origPlain
 		outputFlag.Changed = origChanged
 		os.Unsetenv("AI_AGENT")
 	}()
@@ -631,6 +649,9 @@ func TestAdviseFlag(t *testing.T) {
 		{queryLike, "query", false, "positional argument", ""},
 		{getLike, "limit", true, "", ""},
 		{queryLike, "outpt", true, "", ""},
+		// Removed --wait: never suggest the opposite flag, --no-wait.
+		{execAnalyzerCmd, "wait", false, "waits by default; use --no-wait to return immediately", ""},
+		{getLike, "wait", true, "", ""},
 	}
 	for _, tc := range cases {
 		fe := adviseFlag(tc.cmd, tc.flag)
@@ -645,6 +666,9 @@ func TestAdviseFlag(t *testing.T) {
 		}
 		if !strings.Contains(fe.Message, tc.wantMessage) {
 			t.Errorf("message %q missing %q", fe.Message, tc.wantMessage)
+		}
+		if tc.wantSuggest == "" && fe.Suggestion != nil {
+			t.Errorf("adviseFlag(%s, --%s) suggestion = %+v, want none", tc.cmd.Name(), tc.flag, fe.Suggestion)
 		}
 		if tc.wantSuggest != "" && (fe.Suggestion == nil || fe.Suggestion.Value != tc.wantSuggest) {
 			t.Errorf("suggestion = %+v, want %s", fe.Suggestion, tc.wantSuggest)
@@ -1221,52 +1245,7 @@ func TestErrorToDetail_HookRejectedErrorWrapped(t *testing.T) {
 	}
 }
 
-// --- classifyGenericError tests ---
-
-func TestClassifyGenericError(t *testing.T) {
-	tests := []struct {
-		name     string
-		err      error
-		wantCode string
-	}{
-		{"context error", errors.New("no active context configured"), "context_error"},
-		{"no context", errors.New("no context set"), "context_error"},
-		{"config error", errors.New("failed to load config"), "config_error"},
-		{"configuration error", errors.New("invalid configuration"), "config_error"},
-		{"timeout error", errors.New("operation timed out"), "timeout"},
-		{"timeout variant", errors.New("request timeout after 30s"), "timeout"},
-		{"validation error", errors.New("validation failed for field name"), "validation_error"},
-		{"invalid input", errors.New("invalid resource definition"), "validation_error"},
-		{"generic error", errors.New("something went wrong"), "error"},
-		{"empty error", errors.New(""), "error"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := classifyGenericError(context.Background(), tt.err)
-			if got != tt.wantCode {
-				t.Errorf("classifyGenericError(%q) = %q, want %q", tt.err, got, tt.wantCode)
-			}
-		})
-	}
-}
-
-// TestClassifyGenericError_DeadlineByType: a deadline whose wording names no
-// timeout is classified "timeout" on a concurrent invocation, where it races
-// the HTTP client timeout, and keeps its historical "error" everywhere else.
-func TestClassifyGenericError_DeadlineByType(t *testing.T) {
-	err := fmt.Errorf("failed to list documents: %w",
-		&url.Error{Op: "Get", URL: "https://env.example.test", Err: context.DeadlineExceeded})
-
-	if got := classifyGenericError(context.Background(), err); got != "error" {
-		t.Errorf("CLI/serialized: classifyGenericError = %q, want %q (unchanged)", got, "error")
-	}
-
-	ctx := withInvocation(context.Background(), &invocation{concurrent: true})
-	if got := classifyGenericError(ctx, err); got != "timeout" {
-		t.Errorf("concurrent: classifyGenericError = %q, want %q", got, "timeout")
-	}
-}
+// classifyGenericError: see TestClassifyGenericError_ByTypeNotMessage.
 
 // --- exitCodeForError tests ---
 
@@ -1358,28 +1337,28 @@ func TestIsURLRelatedError(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "fmt.Errorf access denied",
+			name: "message mentioning access denied",
 			err:  fmt.Errorf("access denied to workflow %q", "my-wf"),
-			want: true,
+			want: false,
 		},
 		{
-			name: "fmt.Errorf forbidden",
+			name: "message mentioning forbidden",
 			err:  fmt.Errorf("forbidden: insufficient permissions"),
-			want: true,
+			want: false,
 		},
 		{
-			name: "fmt.Errorf 403 status code",
+			name: "message mentioning 403",
 			err:  fmt.Errorf("request failed: status 403"),
+			want: false,
+		},
+		{
+			name: "connection refused",
+			err:  &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
 			want: true,
 		},
 		{
-			name: "fmt.Errorf connection refused",
-			err:  fmt.Errorf("connection refused"),
-			want: true,
-		},
-		{
-			name: "fmt.Errorf no such host",
-			err:  fmt.Errorf("no such host"),
+			name: "no such host",
+			err:  &net.DNSError{Err: "no such host", Name: "env.example.invalid", IsNotFound: true},
 			want: true,
 		},
 		{
@@ -1388,8 +1367,8 @@ func TestIsURLRelatedError(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "wrapped access denied",
-			err:  fmt.Errorf("failed to get workflows: %w", fmt.Errorf("access denied to workflow %q", "my-wf")),
+			name: "wrapped 403",
+			err:  fmt.Errorf("failed to get workflows: %w", httpclient.NewAPIError(403, "forbidden", "")),
 			want: true,
 		},
 	}
@@ -1422,18 +1401,18 @@ func TestIsTokenRefreshError(t *testing.T) {
 		},
 		{
 			name: "compact storage refresh failure",
-			err:  fmt.Errorf("failed to refresh token from compact storage: %w", fmt.Errorf("failed to refresh token: token refresh failed: 400 Bad Request - {\"error\":\"invalid_grant\"}")),
+			err:  &auth.TokenRefreshError{Op: "failed to refresh token from compact storage", Err: &auth.TokenRefreshError{Op: "failed to refresh token", Err: errors.New("400 Bad Request")}},
 			want: true,
 		},
 		{
 			name: "token expired and refresh failed",
-			err:  fmt.Errorf("token expired and refresh failed: %w", fmt.Errorf("failed to refresh token: some error")),
+			err:  &auth.TokenRefreshError{Op: "token expired and refresh failed", Err: errors.New("some error")},
 			want: true,
 		},
 		{
-			name: "simple refresh failure",
+			name: "message mentioning a refresh failure",
 			err:  fmt.Errorf("failed to refresh token: some error"),
-			want: true,
+			want: false,
 		},
 		{
 			name: "unrelated auth error",
@@ -1470,12 +1449,12 @@ func TestGetAuthHintsForError(t *testing.T) {
 		},
 		{
 			name:      "token refresh error returns login hint",
-			err:       fmt.Errorf("failed to refresh token from compact storage: failed to refresh token: token refresh failed: 400 Bad Request"),
+			err:       &auth.TokenRefreshError{Op: "failed to refresh token from compact storage", Err: errors.New("400 Bad Request")},
 			wantHints: true,
 		},
 		{
 			name:      "expired token returns login hint",
-			err:       fmt.Errorf("token expired and refresh failed: some error"),
+			err:       fmt.Errorf("get token: %w", &auth.TokenRefreshError{Op: "token expired and refresh failed", Err: errors.New("some error")}),
 			wantHints: true,
 		},
 	}

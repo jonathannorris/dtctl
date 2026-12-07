@@ -1,16 +1,11 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/apply"
-	"github.com/Dynatrace/dtctl/pkg/client"
-	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/resources/document"
 	"github.com/Dynatrace/dtctl/pkg/stability"
 	"github.com/Dynatrace/dtctl/pkg/suggest"
 	"github.com/Dynatrace/dtctl/pkg/util/template"
@@ -90,6 +85,17 @@ Custom document types (--type):
 
     dtctl apply -f doc.yaml --label team-a --label env:prod
 
+Markdown documents (--type markdown, or a .md file):
+  The file is plain markdown, not YAML or JSON. It is uploaded unchanged as
+  text/markdown. A new document is named by its first "# heading", else the file
+  name. Pass --id to overwrite an existing markdown document; the name is kept.
+  Use --type markdown when reading from stdin. A YAML or JSON file with
+  "type: markdown" (as 'dtctl get document -o yaml' exports it) uploads its
+  "content" string, and its id and name apply:
+
+    dtctl apply -f strategy.md                               # create
+    dtctl apply -f strategy.md --id <document-id>            # overwrite
+
 Version history (--create-snapshot):
   Document updates overwrite content in place. Pass --create-snapshot to have the
   API keep the pre-update state as a snapshot first, so it stays recoverable with
@@ -132,6 +138,10 @@ Examples:
   # Edit rum-settings.yaml (modify values for specific applications)...
   dtctl apply -f rum-settings.yaml  # Updates all settings in the file
 
+  # Update a workflow or settings object you do not own (admin access;
+  # workflows and settings objects only)
+  dtctl apply -f workflow.yaml --admin-access
+
   # Apply with template variables
   dtctl apply -f dashboard.yaml --set environment=prod --set owner=team-a
 
@@ -153,6 +163,7 @@ Examples:
 Note: The 'create' command always creates new resources. Use 'apply' to keep
 resources in sync with their file definitions.
 `,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			file, _ := cmd.Flags().GetString("file")
 
@@ -163,14 +174,10 @@ resources in sync with their file definitions.
 			overrideID, _ := cmd.Flags().GetString("id")
 			writeID, _ := cmd.Flags().GetBool("write-id")
 			docType, _ := cmd.Flags().GetString("type")
+			docType = inferDocumentType(docType, file)
 			labels, _ := cmd.Flags().GetStringArray("label")
 			createSnapshot, _ := cmd.Flags().GetBool("create-snapshot")
 			snapshotDescription, _ := cmd.Flags().GetString("snapshot-description")
-			shareEnvironment, _ := cmd.Flags().GetString("share-environment")
-
-			if err := validateShareEnvironmentValue(shareEnvironment); err != nil {
-				return err
-			}
 
 			if err := validateSnapshotFlags(cmd); err != nil {
 				return err
@@ -254,6 +261,7 @@ resources in sync with their file definitions.
 				Labels:              labels,
 				CreateSnapshot:      createSnapshot,
 				SnapshotDescription: snapshotDescription,
+				AdminAccess:         adminAccessRequested(cmd),
 			}
 
 			results, applyErr := applier.Apply(fileData, opts)
@@ -262,14 +270,6 @@ resources in sync with their file definitions.
 			// the successful results before returning the error.
 			if applyErr != nil && len(results) == 0 {
 				return applyErr
-			}
-
-			// Run environment sharing before printing so per-document "Shared X" stderr
-			// lines appear adjacent to the apply output. Errors are collected rather than
-			// returned immediately so the user always sees the apply results.
-			var shareErr error
-			if shareEnvironment != "" && !dryRunFlag {
-				shareErr = ensureEnvironmentShareForResults(cmdContext(cmd), c, results, shareEnvironment)
 			}
 
 			// Print structured output using the global -o flag.
@@ -312,16 +312,12 @@ resources in sync with their file definitions.
 					return err
 				}
 			}
-			if shareErr != nil {
-				return fmt.Errorf("apply succeeded but environment share failed: %w", shareErr)
-			}
 			return applyErr
 		},
 	}
 	c.Flags().StringP("file", "f", "", "file containing resource definition, or - for stdin (required)")
 	markFileFlag(c, "file", fileValuePath)
 	c.Flags().StringArray("set", []string{}, "set template variable (key=value)")
-	c.Flags().Bool("dry-run", false, "preview changes without applying")
 	c.Flags().Bool("show-diff", false, "show diff of changes when updating existing resources")
 	c.Flags().Bool("no-hooks", false, "skip pre-apply and post-apply hooks")
 	c.Flags().String("id", "", "override or inject resource ID (use with --write-id to stamp ID into file)")
@@ -331,13 +327,7 @@ resources in sync with their file definitions.
 	c.Flags().StringArray("label", []string{}, "document classification label (repeatable); replaces the document's labels, overriding any in the payload (labels cannot be cleared, only replaced)")
 	c.Flags().Bool("create-snapshot", false, "snapshot the document's current state before updating it, so the previous version stays available via 'dtctl history'/'dtctl restore' (documents only)")
 	c.Flags().String("snapshot-description", "", "description for the snapshot created by --create-snapshot (max 128 characters)")
-	c.Flags().String("share-environment", "", "share the applied notebook/dashboard with everyone in the environment (values: 'read' or 'read-write'; bare --share-environment defaults to 'read')")
-	c.Flags().Lookup("share-environment").NoOptDefVal = "read"
-	// It bundles two things the Document API keeps apart, neither of them part
-	// of the document apply writes: an environment share link (a grant to other
-	// users) and isPrivate=false (a property of the document). `share document
-	// --environment link|public` does each on its own.
-	_ = c.Flags().MarkDeprecated("share-environment", shareEnvironmentDeprecation)
+	addApplyAdminAccessFlag(c)
 	stability.MarkStable(c)
 	markScopesInputDependent(c)
 	markFlagRequiredNonEmpty(c, "file")
@@ -346,78 +336,6 @@ resources in sync with their file definitions.
 
 func init() {
 	rootCmd.AddCommand(applyCmd)
-}
-
-// shareEnvironmentDeprecation is apply --share-environment's deprecation
-// note. pflag prints it after "Flag --share-environment has been deprecated, ".
-const shareEnvironmentDeprecation = "in 0.46.0, removal planned in 0.48.0: " +
-	"apply the file, then use `dtctl share document <id> --environment link,public [--access read-write]`"
-
-// validateShareEnvironmentValue rejects any --share-environment value outside
-// the empty string, "read", or "read-write".
-func validateShareEnvironmentValue(v string) error {
-	switch v {
-	case "", "read", "read-write":
-		return nil
-	default:
-		return fmt.Errorf("invalid --share-environment value %q, must be 'read' or 'read-write'", v)
-	}
-}
-
-// ensureEnvironmentShareForResults walks apply results and opens every notebook/dashboard to
-// the environment the way `share document --environment link,public` does: an environment
-// share link at the access level, and isPrivate=false. A link at another level is left
-// alone; a document can have one per level. Other resource types are silently skipped —
-// environment shares only apply to documents.
-//
-// Per-document failures do not abort the walk: we attempt a share for every eligible
-// result and return a combined error at the end so multi-document applies are partially
-// successful when possible.
-func ensureEnvironmentShareForResults(ctx context.Context, c *client.Client, results []apply.ApplyResult, access string) error {
-	handler := document.NewHandler(c)
-	var errs []error
-	for _, r := range results {
-		base := extractApplyBase(r)
-		if base == nil {
-			continue
-		}
-		if base.ResourceType != "notebook" && base.ResourceType != "dashboard" {
-			continue
-		}
-		if base.ID == "" {
-			continue
-		}
-		if err := shareAppliedDocument(handler, base.ID, access); err != nil {
-			output.FprintWarning(currentStderr(ctx), "failed to share %s %q with environment: %v", base.ResourceType, base.ID, err)
-			errs = append(errs, fmt.Errorf("document %q: %w", base.ID, err))
-			continue
-		}
-		output.FprintInfo(currentStderr(ctx), "Shared %s %q with environment (%s)", base.ResourceType, base.ID, access)
-	}
-	if len(errs) == 0 {
-		return nil
-	}
-	if len(errs) == 1 {
-		return errs[0]
-	}
-	ids := make([]string, 0, len(errs))
-	for _, e := range errs {
-		ids = append(ids, e.Error())
-	}
-	return fmt.Errorf("%d documents failed to share: %s", len(errs), strings.Join(ids, "; "))
-}
-
-// shareAppliedDocument ensures the document's environment share link at the
-// access level, then makes it public: the link first, so a failure to make it
-// public leaves the narrower of the two in place.
-func shareAppliedDocument(handler *document.Handler, id, access string) error {
-	if _, err := handler.EnsureEnvironmentLink(id, access); err != nil {
-		return err
-	}
-	if err := handler.SetPrivate(id, false); err != nil {
-		return fmt.Errorf("environment share created, but making the document public failed: %w", err)
-	}
-	return nil
 }
 
 // Declared stable: the invocation and output contract of this command is

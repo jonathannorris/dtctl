@@ -14,19 +14,20 @@ import (
 
 // Config model — see sdk/session.
 type (
-	Config         = session.Config
-	NamedContext   = session.NamedContext
-	Context        = session.Context
-	NamedToken     = session.NamedToken
-	Preferences    = session.Preferences
-	ContextOptions = session.ContextOptions
-	Hooks          = session.Hooks
-	SpillConfig    = session.SpillConfig
-	QueryLimits    = session.QueryLimits
-	SafetyLevel    = session.SafetyLevel
-	StabilityLevel = session.StabilityLevel
-	AliasEntry     = session.AliasEntry
-	AliasFile      = session.AliasFile
+	Config              = session.Config
+	KeyringCleanupError = session.KeyringCleanupError
+	NamedContext        = session.NamedContext
+	Context             = session.Context
+	NamedToken          = session.NamedToken
+	Preferences         = session.Preferences
+	ContextOptions      = session.ContextOptions
+	Hooks               = session.Hooks
+	SpillConfig         = session.SpillConfig
+	QueryLimits         = session.QueryLimits
+	SafetyLevel         = session.SafetyLevel
+	StabilityLevel      = session.StabilityLevel
+	AliasEntry          = session.AliasEntry
+	AliasFile           = session.AliasFile
 )
 
 // Safety levels — the shared semantics of a context's safety-level field.
@@ -62,6 +63,20 @@ func CacheDir() string          { return session.CacheDir() }
 func DataDir() string           { return session.DataDir() }
 func StateDir() string          { return session.StateDir() }
 
+// ErrConfigNotFound marks a load error caused by a missing config file — see
+// sdk/session.ErrConfigNotFound.
+var ErrConfigNotFound = session.ErrConfigNotFound
+
+// ErrNoCurrentContext and ContextNotFoundError mark a missing context — see
+// sdk/session.
+var ErrNoCurrentContext = session.ErrNoCurrentContext
+
+type ContextNotFoundError = session.ContextNotFoundError
+
+// ConfigError marks a config that loaded but cannot be used as written — see
+// sdk/session.ConfigError.
+type ConfigError = session.ConfigError
+
 // Config loading and discovery.
 func FindLocalConfig() string                            { return session.FindLocalConfig() }
 func Load() (*Config, error)                             { return session.Load() }
@@ -69,6 +84,14 @@ func LoadFrom(path string) (*Config, error)              { return session.LoadFr
 func LoadFromWithoutExpansion(p string) (*Config, error) { return session.LoadFromWithoutExpansion(p) }
 func LoadWithoutExpansion() (*Config, error)             { return session.LoadWithoutExpansion() }
 func NewConfig() *Config                                 { return session.NewConfig() }
+
+// IsEnvReference reports whether a config value names an environment variable
+// that is resolved at load — see sdk/session.IsEnvReference.
+func IsEnvReference(s string) bool { return session.IsEnvReference(s) }
+
+// ResolveEnvironment returns the environment URL the loader makes of a raw
+// context environment — see sdk/session.ResolveEnvironment.
+func ResolveEnvironment(raw string, local bool) string { return session.ResolveEnvironment(raw, local) }
 
 // Alias name validation (alias data lives in the shared schema; alias
 // execution stays in cmd/).

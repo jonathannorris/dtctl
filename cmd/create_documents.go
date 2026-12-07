@@ -1,12 +1,15 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Dynatrace/dtctl/pkg/apply"
 	"github.com/Dynatrace/dtctl/pkg/output"
 	"github.com/Dynatrace/dtctl/pkg/resources/document"
 	"github.com/Dynatrace/dtctl/pkg/safety"
@@ -28,6 +31,14 @@ The document type must be provided via --type or included as a "type" field in
 the payload. This command works for any document type: dashboard, notebook,
 launchpad, custom app documents, etc.
 
+Markdown documents (--type markdown, or a .md file) are different: the file is
+plain markdown, not YAML or JSON. It is uploaded byte for byte as text/markdown,
+so the Documents app renders it as written. The name comes from --name, else the
+first "# heading", else the file name. To overwrite an existing markdown
+document use 'dtctl update document' or 'dtctl apply' with --id. A YAML or
+JSON file with "type: markdown" and the text in a "content" string works too;
+its name, description and labels apply where no flag sets them.
+
 Labels can be attached with repeatable --label flags, or carried in the payload
 under a "labels" array (as produced by 'dtctl get document -o yaml'). Because
 the create API cannot set labels directly, they are applied with a follow-up
@@ -40,6 +51,9 @@ Examples:
   # Create from a payload that already contains a "type" field
   dtctl create document -f my-app-config.yaml
 
+  # Create a markdown document from a .md file (uploaded unchanged)
+  dtctl create document -f strategy.md --type markdown --name "Team strategy"
+
   # Create with classification labels
   dtctl create document -f config.yaml --type my-app:config --label team-a --label env:prod
 
@@ -50,6 +64,7 @@ Examples:
   dtctl create document -f launchpad.json --type launchpad --dry-run
 `,
 		Aliases: []string{"doc"},
+		Args:    noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Determine the document type
 			docType, _ := cmd.Flags().GetString("type")
@@ -66,15 +81,18 @@ Examples:
 				}
 			}
 
+			docType = inferDocumentType(docType, file)
+
 			// If no --type flag, try to read from file payload
 			if docType == "" && fileData != nil {
-				jsonData, err := format.ValidateAndConvert(fileData)
-				if err == nil {
-					var doc map[string]interface{}
-					if err := json.Unmarshal(jsonData, &doc); err == nil {
-						if t, ok := doc["type"].(string); ok && t != "" {
-							docType = t
-						}
+				jsonData, err := format.ConvertObject(fileData)
+				if err != nil {
+					return err
+				}
+				var doc map[string]interface{}
+				if err := json.Unmarshal(jsonData, &doc); err == nil {
+					if t, ok := doc["type"].(string); ok && t != "" {
+						docType = t
 					}
 				}
 			}
@@ -122,6 +140,7 @@ Examples:
   dtctl create notebook -f notebook.yaml --dry-run
 `,
 		Aliases: []string{"nb"},
+		Args:    noArgs,
 		RunE:    createDocumentRunE("notebook"),
 	}
 	c.Flags().StringP("file", "f", "", "file containing notebook definition, or - for stdin (required)")
@@ -178,6 +197,7 @@ See also:
   dtctl get dashboard --help    # For exporting dashboards
 `,
 		Aliases: []string{"db"},
+		Args:    noArgs,
 		RunE:    createDocumentRunE("dashboard"),
 	}
 	c.Flags().StringP("file", "f", "", "file containing dashboard definition, or - for stdin (required)")
@@ -203,6 +223,16 @@ func createDocumentRunE(docType string) func(cmd *cobra.Command, args []string) 
 	}
 }
 
+// inferDocumentType returns docType, or "markdown" when none was given and the
+// file has a markdown extension. Markdown files are not JSON/YAML, so the type
+// cannot be read from the payload.
+func inferDocumentType(docType, file string) string {
+	if docType == "" && document.HasMarkdownExtension(file) {
+		return document.TypeMarkdown
+	}
+	return docType
+}
+
 // createDocumentFromData creates a document of docType from the already-read
 // --file input.
 func createDocumentFromData(cmd *cobra.Command, docType string, fileData []byte) error {
@@ -212,10 +242,16 @@ func createDocumentFromData(cmd *cobra.Command, docType string, fileData []byte)
 	setFlags, _ := cmd.Flags().GetStringArray("set")
 	labels, _ := cmd.Flags().GetStringArray("label")
 
+	if document.IsRawType(docType) {
+		file, _ := cmd.Flags().GetString("file")
+		return createRawDocument(cmd, docType, fileData, file, name, description, id, setFlags, labels)
+	}
+
 	// Convert to JSON if needed
-	jsonData, err := format.ValidateAndConvert(fileData)
+	// A document is one object.
+	jsonData, err := format.ConvertObject(fileData)
 	if err != nil {
-		return fmt.Errorf("invalid file format: %w", err)
+		return err
 	}
 
 	// Apply template rendering if variables provided
@@ -238,7 +274,11 @@ func createDocumentFromData(cmd *cobra.Command, docType string, fileData []byte)
 	}
 
 	// Extract content, name, description using the same logic as apply
-	contentData, extractedName, extractedDesc, warnings := extractDocumentContent(doc, docType)
+	payload, err := apply.ExtractDocumentPayload(jsonData, doc, docType)
+	if err != nil {
+		return err
+	}
+	contentData, extractedName, extractedDesc, warnings := payload.Content, payload.Name, payload.Description, payload.Warnings
 
 	// Fall back to labels embedded in the payload (e.g. from 'get -o yaml')
 	// when none were supplied via --label.
@@ -310,6 +350,7 @@ func createDocumentFromData(cmd *cobra.Command, docType string, fileData []byte)
 		Type:        docType,
 		Description: description,
 		Content:     contentData,
+		ContentType: payload.ContentType,
 		Labels:      labels,
 	})
 	if err != nil {
@@ -344,65 +385,115 @@ func createDocumentFromData(cmd *cobra.Command, docType string, fileData []byte)
 	return nil
 }
 
-// extractDocumentContent extracts the content from a document, handling various input formats
-// Returns: contentData, name, description, warnings
-func extractDocumentContent(doc map[string]interface{}, docType string) ([]byte, string, string, []string) {
-	var warnings []string
-	name, _ := doc["name"].(string)
-	description, _ := doc["description"].(string)
-
-	// Check if this is a "get" output format with nested content
-	if content, hasContent := doc["content"]; hasContent {
-		contentMap, isMap := content.(map[string]interface{})
-		if isMap {
-			// Check for double-nested content (common mistake)
-			if innerContent, hasInner := contentMap["content"]; hasInner {
-				if inner, ok := innerContent.(map[string]interface{}); ok {
-					warnings = append(warnings, "detected double-nested content (.content.content) - using inner content")
-					contentMap = inner
-				}
+// createRawDocument creates a plain-text document (markdown) from fileData,
+// uploading the bytes unchanged instead of parsing them as JSON/YAML.
+func createRawDocument(cmd *cobra.Command, docType string, fileData []byte, file, name, description, id string, setFlags, labels []string) error {
+	if len(setFlags) > 0 {
+		templateVars, err := template.ParseSetFlags(setFlags)
+		if err != nil {
+			return fmt.Errorf("invalid --set flag: %w", err)
+		}
+		rendered, err := template.RenderTemplate(string(fileData), templateVars)
+		if err != nil {
+			return fmt.Errorf("template rendering failed: %w", err)
+		}
+		fileData = []byte(rendered)
+	}
+	// A JSON/YAML file wrapping the body (an export, or a hand-written
+	// {"type":"markdown","content":"..."}) uploads its "content" string; its
+	// other fields fill in what no flag set. A .md file is the body as is.
+	if !document.HasMarkdownExtension(file) {
+		env, err := document.ParseRawEnvelope(fileData)
+		if err != nil {
+			return fmt.Errorf("invalid %s document: %w", docType, err)
+		}
+		if env != nil {
+			if env.Type != "" && env.Type != docType {
+				return fmt.Errorf("the file is a %s document, not a %s document", env.Type, docType)
 			}
-
-			// Validate structure based on document type
-			if docType == "dashboard" {
-				if _, hasTiles := contentMap["tiles"]; !hasTiles {
-					warnings = append(warnings, "dashboard content has no 'tiles' field - dashboard may be empty")
-				}
-				if _, hasVersion := contentMap["version"]; !hasVersion {
-					warnings = append(warnings, "dashboard content has no 'version' field")
-				}
-			} else if docType == "notebook" {
-				if _, hasSections := contentMap["sections"]; !hasSections {
-					warnings = append(warnings, "notebook content has no 'sections' field - notebook may be empty")
-				}
+			fileData = env.Content
+			if name == "" {
+				name = env.Name
 			}
-
-			contentData, _ := json.Marshal(contentMap)
-			return contentData, name, description, warnings
+			if description == "" {
+				description = env.Description
+			}
+			if len(labels) == 0 {
+				labels = env.Labels
+			}
+			// An exported id is a UUID the create API rejects; only a
+			// user-chosen id carries over.
+			if id == "" && !apply.IsUUID(env.ID) {
+				id = env.ID
+			}
 		}
 	}
-
-	// No content field - the whole doc might be the content (direct format)
-	// Check if it looks like dashboard/notebook content
-	if docType == "dashboard" {
-		if _, hasTiles := doc["tiles"]; hasTiles {
-			// This is direct content format
-			contentData, _ := json.Marshal(doc)
-			return contentData, name, description, warnings
-		}
-		warnings = append(warnings, "document has no 'content' or 'tiles' field - structure may be incorrect")
-	} else if docType == "notebook" {
-		if _, hasSections := doc["sections"]; hasSections {
-			// This is direct content format
-			contentData, _ := json.Marshal(doc)
-			return contentData, name, description, warnings
-		}
-		warnings = append(warnings, "document has no 'content' or 'sections' field - structure may be incorrect")
+	if len(bytes.TrimSpace(fileData)) == 0 {
+		return fmt.Errorf("%s document content is empty", docType)
+	}
+	if name == "" {
+		name = document.MarkdownTitle(fileData)
+	}
+	if name == "" && file != "" && file != "-" {
+		base := filepath.Base(file)
+		name = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	if name == "" {
+		name = fmt.Sprintf("Untitled %s", docType)
 	}
 
-	// Fall back to using the whole document as content
-	contentData, _ := json.Marshal(doc)
-	return contentData, name, description, warnings
+	if dryRun(cmdContext(cmd)) {
+		report := newDryRunReport(cmd).OnStderr().
+			Linef("Dry run: would create %s", docType).
+			Detail("type", "%s", docType).
+			Linef("  Name: %s", name).
+			Detail("name", "%s", name).
+			Linef("  Content-Type: %s", document.RawContentType(docType)).
+			Detail("contentType", "%s", document.RawContentType(docType)).
+			Linef("  Size: %d bytes", len(fileData)).
+			Detail("size", "%d", len(fileData))
+		if id != "" {
+			report.Linef("  ID: %s", id).Detail("id", "%s", id)
+		}
+		return report.Print()
+	}
+
+	_, c, err := setupWithSafety(cmdContext(cmd), safety.OperationCreate)
+	if err != nil {
+		return err
+	}
+
+	result, err := document.NewHandler(c).Create(document.CreateRequest{
+		ID:          id,
+		Name:        name,
+		Type:        docType,
+		Description: description,
+		Content:     fileData,
+		ContentType: document.RawContentType(docType),
+		Labels:      labels,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create %s: %w", docType, err)
+	}
+
+	resultName := result.Name
+	if resultName == "" {
+		resultName = name
+	}
+	resultID := result.ID
+	if resultID == "" {
+		resultID = id
+		if resultID == "" {
+			resultID = "(ID not returned)"
+		}
+	}
+	output.FprintSuccess(currentStderr(cmdContext(cmd)), "%s created", capitalize(docType))
+	output.FprintInfo(currentStderr(cmdContext(cmd)), "  Name: %s", resultName)
+	output.FprintInfo(currentStderr(cmdContext(cmd)), "  ID:   %s", resultID)
+	if url := document.UIURL(c.BaseURL(), docType, result.ID); url != "" {
+		output.FprintInfo(currentStderr(cmdContext(cmd)), "  URL:  %s", url)
+	}
+	return nil
 }
 
 // extractDocumentLabels pulls a "labels" string array from a parsed document

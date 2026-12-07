@@ -19,6 +19,7 @@ func newGetBreakpointsCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "breakpoints",
 		Short: "List all breakpoints in the current workspace",
+		Args:  noArgs,
 		RunE:  runGetBreakpoints,
 	}
 	markLiveDebuggerExperimental(c)
@@ -46,10 +47,11 @@ Supported resources:
   notifications               users                   groups
   edgeconnect (ec)            sdk-versions            analyzers
   copilot-skills              lookup-tables (lu)      trash
-  workflow-executions (wfe)   wfe-task-result         extensions (ext)
+  workflow-executions (wfe)   extensions (ext)        workflow-execution-task-result
   extension-configs (extcfg)  documents (doc)         anomaly-detectors (ad)
   hub-extensions              hub-extension-releases  apis
   environment                 license                 license-settings
+  runtime-type-definitions
 
 Use 'dtctl get <resource> --help' for resource-specific options.`,
 		Example: `  # List all workflows
@@ -128,6 +130,7 @@ func addWatchFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("watch", false, "Watch for changes")
 	cmd.Flags().Duration("interval", 2*time.Second, "Polling interval (minimum: 1s)")
 	cmd.Flags().Bool("watch-only", false, "Only show changes, not initial state")
+	markLongRunningStreamFlag(cmd, "watch", "run the command without --watch and repeat it to see changes")
 }
 
 func init() {
@@ -155,6 +158,7 @@ func init() {
 	getCmd.AddCommand(getUsersCmd)
 	getCmd.AddCommand(getGroupsCmd)
 	getCmd.AddCommand(getSDKVersionsCmd)
+	getCmd.AddCommand(getRuntimeTypeDefinitionsCmd)
 	getCmd.AddCommand(getAnalyzersCmd)
 	getCmd.AddCommand(getCopilotSkillsCmd)
 	getCmd.AddCommand(getSettingsSchemasCmd)

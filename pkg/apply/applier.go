@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
+	"strings"
+	"sync"
 
 	"github.com/Dynatrace/dtctl/pkg/client"
 	"github.com/Dynatrace/dtctl/pkg/hook"
 	"github.com/Dynatrace/dtctl/pkg/resources/anomalydetector"
 	"github.com/Dynatrace/dtctl/pkg/resources/awsconnection"
 	"github.com/Dynatrace/dtctl/pkg/resources/azureconnection"
+	"github.com/Dynatrace/dtctl/pkg/resources/document"
 	"github.com/Dynatrace/dtctl/pkg/resources/gcpconnection"
 	"github.com/Dynatrace/dtctl/pkg/safety"
 	"github.com/Dynatrace/dtctl/pkg/util/format"
@@ -38,12 +42,23 @@ func isUUID(s string) bool {
 	return uuidRegex.MatchString(s)
 }
 
+// IsUUID reports whether s is a UUID, the form of a system-generated document
+// id, which the Documents API refuses as a user-chosen id on create.
+func IsUUID(s string) bool {
+	return isUUID(s)
+}
+
 // Applier handles resource apply operations
 type Applier struct {
 	client        *client.Client
 	baseURL       string
 	safetyChecker *safety.Checker
+	// currentUserID is the caller's user id once known. resolveUser, when set,
+	// looks it up the first time userID is asked for it, so that a run that
+	// checks no ownership, such as a dry run or a create, makes no call for it.
 	currentUserID string
+	resolveUser   func() string
+	userOnce      sync.Once
 	preApplyHook  string    // hook command (empty = no hook)
 	postApplyHook string    // post-apply hook command (empty = no hook)
 	sourceFile    string    // original filename for hook context
@@ -55,12 +70,43 @@ type Applier struct {
 
 // NewApplier creates a new applier
 func NewApplier(c *client.Client) *Applier {
-	currentUserID, _ := c.CurrentUserID() // Ignore error - will be empty string
 	return &Applier{
-		client:        c,
-		baseURL:       c.BaseURL(),
-		currentUserID: currentUserID,
+		client:  c,
+		baseURL: c.BaseURL(),
+		resolveUser: func() string {
+			id, _ := c.CurrentUserID() // Ignore error - will be empty string
+			return id
+		},
 	}
+}
+
+// userID is the caller's user id, looked up the first time it is needed.
+func (a *Applier) userID() string {
+	a.userOnce.Do(func() {
+		if a.resolveUser != nil {
+			a.currentUserID = a.resolveUser()
+		}
+	})
+	return a.currentUserID
+}
+
+// detected is the object detection decoded from data, handed on to the
+// handler of those bytes so that it need not decode them again. It belongs to
+// one Apply call, which passes it only to a handler that uses it.
+type detected struct {
+	data []byte
+	doc  map[string]interface{}
+}
+
+// object returns data decoded as an object: detection's object when data are
+// the very bytes it decoded, and a fresh decode of data otherwise.
+func (d detected) object(data []byte) (map[string]interface{}, error) {
+	if d.doc != nil && len(data) > 0 && len(data) == len(d.data) && &data[0] == &d.data[0] {
+		return d.doc, nil
+	}
+	var doc map[string]interface{}
+	err := json.Unmarshal(data, &doc)
+	return doc, err
 }
 
 // WithStderr sets where the applier writes its notes, diffs and setup
@@ -154,7 +200,7 @@ func (a *Applier) checkSafety(op safety.Operation, ownership safety.ResourceOwne
 
 // determineOwnership determines resource ownership given an owner ID
 func (a *Applier) determineOwnership(resourceOwnerID string) safety.ResourceOwnership {
-	return safety.DetermineOwnership(resourceOwnerID, a.currentUserID)
+	return safety.DetermineOwnership(resourceOwnerID, a.userID())
 }
 
 // ApplyOptions holds options for apply operation
@@ -177,6 +223,18 @@ type ApplyOptions struct {
 	// SnapshotDescription describes the snapshot created by CreateSnapshot
 	// (from --snapshot-description); ignored without CreateSnapshot.
 	SnapshotDescription string
+
+	// AdminAccess sends adminAccess=true on every API call a workflow or
+	// settings apply makes (from --admin-access), so it can look up and update
+	// a workflow or settings object the caller does not own. Workflows and
+	// settings objects only.
+	AdminAccess bool
+}
+
+// documentInput reports whether the input must be one document: --type, or
+// update document (RequireExisting). apply without --type still takes lists.
+func (o ApplyOptions) documentInput() bool {
+	return o.Type != "" || o.RequireExisting
 }
 
 // ResourceType represents the type of resource
@@ -206,10 +264,41 @@ const (
 // Returns a slice of results (most resource types return a single-element slice;
 // connection resources may return multiple results when applying a list).
 func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, error) {
-	// Convert to JSON if needed
-	jsonData, err := format.ValidateAndConvert(fileData)
-	if err != nil {
-		return nil, fmt.Errorf("invalid file format: %w", err)
+	// Plain-text document types (markdown) are uploaded as written, so skip the
+	// JSON/YAML conversion below. A file can also name the type itself (an
+	// export from 'get document -o yaml', or a {"type":"markdown","content":...}
+	// wrapper): the generic document path would upload that object as the body.
+	if opts.Type == "" && !document.HasMarkdownExtension(a.sourceFile) {
+		opts.Type = document.RawTypeOf(fileData)
+	}
+	if document.IsRawType(opts.Type) {
+		return a.applyRawDocument(fileData, opts)
+	}
+
+	// Convert to JSON. Document input must be one object.
+	var jsonData []byte
+	var err error
+	if opts.documentInput() {
+		jsonData, err = format.ConvertObject(fileData)
+		if err != nil {
+			// --type names one document, so say which flag asked for an object.
+			var inputErr *format.InputError
+			if opts.Type != "" && errors.As(err, &inputErr) {
+				return nil, &format.InputError{Message: "--type " + opts.Type + " takes one document: " + inputErr.Message, Hint: inputErr.Hint}
+			}
+			return nil, err
+		}
+	} else {
+		jsonData, err = format.ValidateAndConvert(fileData)
+		if err != nil {
+			return nil, fmt.Errorf("invalid file format: %w", err)
+		}
+		// One resource or a list of them; a scalar is neither.
+		if !bytes.HasPrefix(bytes.TrimSpace(jsonData), []byte("[")) {
+			if err := format.RequireObject(jsonData); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// Apply template rendering if variables provided
@@ -225,18 +314,31 @@ func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, erro
 	// document handling and bypasses content-based detection: the user has
 	// declared the type, so we must not let a heuristic override it (e.g. a
 	// custom document whose content happens to carry a "tasks" field).
+	// Template rendering may have changed the shape, so check again.
+	if opts.documentInput() {
+		if err := format.RequireObject(jsonData); err != nil {
+			return nil, err
+		}
+	}
 	var resourceType ResourceType
 	var isArray bool
+	var det detected
 	if opts.Type != "" {
-		if bytes.HasPrefix(bytes.TrimSpace(jsonData), []byte("[")) {
-			return nil, fmt.Errorf("--type cannot be used with array input")
-		}
 		resourceType = ResourceDocument
 	} else {
-		resourceType, isArray, err = detectResourceType(jsonData)
+		var doc map[string]interface{}
+		resourceType, isArray, doc, err = detectResourceTypeDecoded(jsonData)
 		if err != nil {
 			return nil, err
 		}
+		det = detected{data: jsonData, doc: doc}
+	}
+
+	// Refuse --admin-access for a non-workflow before anything runs, the
+	// pre-apply hook included: the file can only fail, so the hook would run
+	// for nothing.
+	if err := checkAdminAccess(resourceType, opts); err != nil {
+		return nil, err
 	}
 
 	// Array input: split into individual elements and apply each one
@@ -252,45 +354,30 @@ func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, erro
 		if err != nil {
 			return nil, fmt.Errorf("failed to inject --id into resource: %w", err)
 		}
+		// Detection decoded the bytes before the id went in.
+		det = detected{}
 	}
 
 	// Run pre-apply hook (if configured and not skipped)
-	if !opts.NoHooks && a.preApplyHook != "" {
-		result, err := hook.RunPreApply(
-			context.Background(),
-			a.preApplyHook,
-			string(resourceType),
-			a.sourceFile,
-			jsonData,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if result.Stdout != "" {
-			fmt.Fprint(a.hookStdoutWriter(), result.Stdout)
-		}
-		if result.Stderr != "" {
-			fmt.Fprint(a.hookStderrWriter(), result.Stderr)
-		}
-		if result.ExitCode != 0 {
-			return nil, &HookRejectedError{
-				Command:  a.preApplyHook,
-				ExitCode: result.ExitCode,
-				Stdout:   result.Stdout,
-				Stderr:   result.Stderr,
-			}
-		}
+	if err := a.runPreApplyHook(resourceType, jsonData, opts); err != nil {
+		return nil, err
 	}
 
 	if opts.DryRun {
-		result, err := a.dryRun(resourceType, jsonData, opts)
+		result, err := a.dryRun(resourceType, jsonData, det, opts)
 		if err != nil {
 			return nil, err
 		}
 		return []ApplyResult{result}, nil
 	}
 
-	results, err := a.applySingle(resourceType, jsonData, opts)
+	// Applied for real, only a document's handler decodes its bytes as an
+	// object. Every other handler decodes them into a type of its own, so it
+	// is not given detection's object to keep alive across its API calls.
+	if !isDocument(resourceType) {
+		det = detected{}
+	}
+	results, err := a.applySingle(resourceType, jsonData, det, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -301,6 +388,39 @@ func (a *Applier) Apply(fileData []byte, opts ApplyOptions) ([]ApplyResult, erro
 	a.runPostApplyHook(resourceType, results, opts)
 
 	return results, nil
+}
+
+// runPreApplyHook runs the pre-apply hook (if configured and not skipped) on
+// data, the resource as it will be sent. A non-zero exit rejects the apply.
+func (a *Applier) runPreApplyHook(resourceType ResourceType, data []byte, opts ApplyOptions) error {
+	if opts.NoHooks || a.preApplyHook == "" {
+		return nil
+	}
+	result, err := hook.RunPreApply(
+		context.Background(),
+		a.preApplyHook,
+		string(resourceType),
+		a.sourceFile,
+		data,
+	)
+	if err != nil {
+		return err
+	}
+	if result.Stdout != "" {
+		fmt.Fprint(a.hookStdoutWriter(), result.Stdout)
+	}
+	if result.Stderr != "" {
+		fmt.Fprint(a.hookStderrWriter(), result.Stderr)
+	}
+	if result.ExitCode != 0 {
+		return &HookRejectedError{
+			Command:  a.preApplyHook,
+			ExitCode: result.ExitCode,
+			Stdout:   result.Stdout,
+			Stderr:   result.Stderr,
+		}
+	}
+	return nil
 }
 
 // runPostApplyHook runs the post-apply hook for a successful (or partially
@@ -351,8 +471,19 @@ func (a *Applier) runPostApplyHook(resourceType ResourceType, results []ApplyRes
 	}
 }
 
+// checkAdminAccess refuses --admin-access for anything but a workflow or a
+// settings object. Only the Automation and Settings APIs have the parameter
+// wired; silently applying a dashboard without it would leave the caller
+// believing they had acted as an administrator.
+func checkAdminAccess(resourceType ResourceType, opts ApplyOptions) error {
+	if opts.AdminAccess && resourceType != ResourceWorkflow && resourceType != ResourceSettings {
+		return fmt.Errorf("--admin-access applies to workflows and settings objects only, not %s", resourceType)
+	}
+	return nil
+}
+
 // applySingle applies a single resource object and returns the result.
-func (a *Applier) applySingle(resourceType ResourceType, jsonData []byte, opts ApplyOptions) ([]ApplyResult, error) {
+func (a *Applier) applySingle(resourceType ResourceType, jsonData []byte, det detected, opts ApplyOptions) ([]ApplyResult, error) {
 	var result ApplyResult
 	var err error
 
@@ -373,19 +504,19 @@ func (a *Applier) applySingle(resourceType ResourceType, jsonData []byte, opts A
 	case ResourceSchedulingRule:
 		result, err = a.applySchedulingRule(jsonData, opts)
 	case ResourceDashboard:
-		result, err = a.applyDocument(jsonData, "dashboard", opts)
+		result, err = a.applyDocument(jsonData, "dashboard", det, opts)
 	case ResourceNotebook:
-		result, err = a.applyDocument(jsonData, "notebook", opts)
+		result, err = a.applyDocument(jsonData, "notebook", det, opts)
 	case ResourceDocument:
 		// Generic document of any type. opts.Type wins when set (--type flag);
 		// otherwise applyDocument resolves the type from the payload's "type" field.
-		result, err = a.applyDocument(jsonData, opts.Type, opts)
+		result, err = a.applyDocument(jsonData, opts.Type, det, opts)
 	case ResourceSLO:
 		result, err = a.applySLO(jsonData)
 	case ResourceBucket:
 		result, err = a.applyBucket(jsonData)
 	case ResourceSettings:
-		result, err = a.applySettings(jsonData)
+		result, err = a.applySettings(jsonData, opts)
 	case ResourceAWSMonitoringConfig:
 		result, err = a.applyAWSMonitoringConfig(jsonData)
 	case ResourceAzureMonitoringConfig:
@@ -454,7 +585,7 @@ func (a *Applier) applyList(resourceType ResourceType, data []byte, opts ApplyOp
 
 	for i, elem := range elements {
 		if opts.DryRun {
-			r, err := a.dryRun(resourceType, elem, opts)
+			r, err := a.dryRun(resourceType, elem, detected{}, opts)
 			if err != nil {
 				errors = append(errors, fmt.Sprintf("item %d: %s", i+1, err))
 				continue
@@ -463,7 +594,7 @@ func (a *Applier) applyList(resourceType ResourceType, data []byte, opts ApplyOp
 			continue
 		}
 
-		itemResults, err := a.applySingle(resourceType, elem, opts)
+		itemResults, err := a.applySingle(resourceType, elem, detected{}, opts)
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("item %d: %s", i+1, err))
 			continue
@@ -489,31 +620,57 @@ func (a *Applier) applyList(resourceType ResourceType, data []byte, opts ApplyOp
 	return results, nil
 }
 
+// isDocument reports whether resources of type t are applied as documents.
+func isDocument(t ResourceType) bool {
+	return t == ResourceDashboard || t == ResourceNotebook || t == ResourceDocument
+}
+
 // detectResourceType determines the resource type from JSON data.
 // Returns the resource type and whether the input is an array of resources.
 func detectResourceType(data []byte) (ResourceType, bool, error) {
-	// Check for array input
+	resourceType, isArray, _, err := detectResourceTypeDecoded(data)
+	return resourceType, isArray, err
+}
+
+// detectResourceTypeDecoded is detectResourceType that also returns the object
+// it decoded, so that the handler need not decode it again: for a single object
+// that was detected, and nil for an array or on an error.
+func detectResourceTypeDecoded(data []byte) (ResourceType, bool, map[string]interface{}, error) {
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
-		var rawList []json.RawMessage
-		if err := json.Unmarshal(data, &rawList); err != nil {
-			return ResourceUnknown, false, fmt.Errorf("failed to parse JSON array: %w", err)
-		}
-		if len(rawList) == 0 {
-			return ResourceUnknown, false, fmt.Errorf("empty array: cannot detect resource type")
-		}
-		// Detect type from the first element
-		elemType, _, err := detectResourceType(rawList[0])
-		if err != nil {
-			return ResourceUnknown, false, fmt.Errorf("cannot detect resource type from array element: %w", err)
-		}
-		return elemType, true, nil
+		resourceType, isArray, err := detectArrayResourceType(data)
+		return resourceType, isArray, nil, err
 	}
 
 	var raw map[string]interface{}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return ResourceUnknown, false, fmt.Errorf("failed to parse JSON: %w", err)
+		return ResourceUnknown, false, nil, fmt.Errorf("failed to parse JSON: %w", err)
 	}
+	resourceType, isArray, err := classifyObject(raw)
+	if err != nil {
+		return resourceType, isArray, nil, err
+	}
+	return resourceType, isArray, raw, nil
+}
 
+// detectArrayResourceType detects the type of an array from its first element.
+func detectArrayResourceType(data []byte) (ResourceType, bool, error) {
+	var rawList []json.RawMessage
+	if err := json.Unmarshal(data, &rawList); err != nil {
+		return ResourceUnknown, false, fmt.Errorf("failed to parse JSON array: %w", err)
+	}
+	if len(rawList) == 0 {
+		return ResourceUnknown, false, fmt.Errorf("empty array: cannot detect resource type")
+	}
+	// Detect type from the first element
+	elemType, _, err := detectResourceType(rawList[0])
+	if err != nil {
+		return ResourceUnknown, false, fmt.Errorf("cannot detect resource type from array element: %w", err)
+	}
+	return elemType, true, nil
+}
+
+// classifyObject detects the type of a single object from its decoded fields.
+func classifyObject(raw map[string]interface{}) (ResourceType, bool, error) {
 	// Azure Connection detection (single object)
 	if schema, ok := raw["schemaId"].(string); ok && schema == azureconnection.SchemaID {
 		return ResourceAzureConnection, false, nil
@@ -604,16 +761,22 @@ func detectResourceType(data []byte) (ResourceType, bool, error) {
 		}
 	}
 
-	// SLOs have "criteria" and "name" fields (and optionally customSli or sliReference)
+	// SLOs have "name" plus "criteria" and/or an SLI (customSli or
+	// sliReference). Output omits an empty criteria list, so an SLI alone is
+	// enough to recognize an exported SLO. An SLO has no "type": a document
+	// whose own type is set (acme:config) keeps its type even if its content
+	// happens to carry a customSli.
+	_, hasDocType := raw["type"].(string)
+	if _, hasName := raw["name"]; hasName && !hasDocType {
+		if _, hasCustomSli := rawField(raw, "customSli"); hasCustomSli {
+			return ResourceSLO, false, nil
+		}
+		if _, hasSliRef := rawField(raw, "sliReference"); hasSliRef {
+			return ResourceSLO, false, nil
+		}
+	}
 	if _, hasCriteria := raw["criteria"]; hasCriteria {
 		if _, hasName := raw["name"]; hasName {
-			// Check for SLO-specific fields
-			if _, hasCustomSli := raw["customSli"]; hasCustomSli {
-				return ResourceSLO, false, nil
-			}
-			if _, hasSliRef := raw["sliReference"]; hasSliRef {
-				return ResourceSLO, false, nil
-			}
 			// If it has criteria and name but no tasks/trigger, it's likely an SLO
 			if _, hasTasks := raw["tasks"]; !hasTasks {
 				return ResourceSLO, false, nil
@@ -622,14 +785,14 @@ func detectResourceType(data []byte) (ResourceType, bool, error) {
 	}
 
 	// Buckets have "bucketName" and "table" fields
-	if _, hasBucketName := raw["bucketName"]; hasBucketName {
+	if _, hasBucketName := rawField(raw, "bucketName"); hasBucketName {
 		if _, hasTable := raw["table"]; hasTable {
 			return ResourceBucket, false, nil
 		}
 	}
 
 	// Settings objects have "schemaId"/"schemaid", "scope", and "value" fields
-	// Check both camelCase (API format) and lowercase (YAML format)
+	// Check both camelCase (API and current YAML format) and lowercase (YAML saved before 1.0)
 	var schemaIDValue string
 	hasSchemaID := false
 	if v, ok := raw["schemaId"].(string); ok {
@@ -698,7 +861,7 @@ func detectResourceType(data []byte) (ResourceType, bool, error) {
 
 	// Anomaly Detector detection (flattened format): "analyzer" with "name" subfield + "eventTemplate"
 	if analyzerRaw, hasAnalyzer := raw["analyzer"]; hasAnalyzer {
-		if _, hasEventTemplate := raw["eventTemplate"]; hasEventTemplate {
+		if _, hasEventTemplate := rawField(raw, "eventTemplate"); hasEventTemplate {
 			if analyzerMap, ok := analyzerRaw.(map[string]interface{}); ok {
 				if _, hasName := analyzerMap["name"]; hasName {
 					return ResourceAnomalyDetector, false, nil
@@ -710,13 +873,13 @@ func detectResourceType(data []byte) (ResourceType, bool, error) {
 	// Filter segments: "includes" + "isPublic" is a positive, segment-specific marker.
 	// We also check for "name" since it's required, and exclude known overlapping resources.
 	if _, hasIncludes := raw["includes"]; hasIncludes {
-		if _, hasIsPublic := raw["isPublic"]; hasIsPublic {
+		if _, hasIsPublic := rawField(raw, "isPublic"); hasIsPublic {
 			return ResourceSegment, false, nil
 		}
 		// Fallback: "includes" + "name" without workflow/bucket/SLO markers
 		if _, hasName := raw["name"]; hasName {
 			_, hasTasks := raw["tasks"]
-			_, hasBucketName := raw["bucketName"]
+			_, hasBucketName := rawField(raw, "bucketName")
 			_, hasCriteria := raw["criteria"]
 			if !hasTasks && !hasBucketName && !hasCriteria {
 				return ResourceSegment, false, nil
@@ -736,16 +899,28 @@ func detectResourceType(data []byte) (ResourceType, bool, error) {
 	return ResourceUnknown, false, fmt.Errorf("could not detect resource type from file content")
 }
 
+// rawField looks key up in a decoded document under its API spelling and,
+// failing that, all-lowercase: `-o yaml` printed lowercased field names
+// (bucketname, customsli) before 1.0, and files saved then must still be
+// recognized.
+func rawField(raw map[string]interface{}, key string) (interface{}, bool) {
+	if v, ok := raw[key]; ok {
+		return v, true
+	}
+	v, ok := raw[strings.ToLower(key)]
+	return v, ok
+}
+
 // dryRun validates what would be applied without actually applying.
 // Returns a DryRunResult with structured information about the planned operation.
-func (a *Applier) dryRun(resourceType ResourceType, data []byte, opts ApplyOptions) (ApplyResult, error) {
-	var doc map[string]interface{}
-	if err := json.Unmarshal(data, &doc); err != nil {
+func (a *Applier) dryRun(resourceType ResourceType, data []byte, det detected, opts ApplyOptions) (ApplyResult, error) {
+	doc, err := det.object(data)
+	if err != nil {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 
 	// For documents, check if it would be create or update
-	if resourceType == ResourceDashboard || resourceType == ResourceNotebook || resourceType == ResourceDocument {
+	if isDocument(resourceType) {
 		docType := string(resourceType)
 		if resourceType == ResourceDocument {
 			// Resolve the concrete document type: --type wins, else payload "type".
@@ -754,7 +929,7 @@ func (a *Applier) dryRun(resourceType ResourceType, data []byte, opts ApplyOptio
 				docType, _ = doc["type"].(string)
 			}
 		}
-		return a.dryRunDocument(docType, doc)
+		return a.dryRunDocument(docType, data, doc, isDocumentExport(doc))
 	}
 
 	// Extension monitoring configs have specific fields
@@ -786,7 +961,7 @@ func (a *Applier) dryRun(resourceType ResourceType, data []byte, opts ApplyOptio
 		// resolve create vs update by looking the objectId up, falling back to
 		// a create that needs schemaId and scope. See
 		// https://github.com/Dynatrace/dtctl/issues/521
-		return a.dryRunSettings(doc, data)
+		return a.dryRunSettings(doc, data, opts)
 	}
 
 	// For other resources, return basic info
@@ -821,8 +996,8 @@ func (a *Applier) dryRun(resourceType ResourceType, data []byte, opts ApplyOptio
 }
 
 // objectIDFromDoc reads the settings-style object id out of a decoded payload.
-// The field is spelled "objectId" by the API and "objectid" by a YAML
-// round-trip, and neither is ever an "id".
+// The field is spelled "objectId" by the API and by `-o yaml`, and "objectid"
+// in YAML saved before 1.0; neither is ever an "id".
 func objectIDFromDoc(doc map[string]interface{}) string {
 	if id, _ := doc["objectId"].(string); id != "" {
 		return id
@@ -860,11 +1035,51 @@ func capitalize(s string) string {
 }
 
 // injectID sets the "id" field in a JSON object, overwriting any existing value.
+// The object is rewritten field by field rather than through a map so the order
+// of all other keys is preserved (apps such as Notebooks derive behaviour from
+// it); the "id" field is written first.
 func injectID(data []byte, id string) ([]byte, error) {
-	var doc map[string]interface{}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	rawID, err := json.Marshal(id)
+	if err != nil {
 		return nil, err
 	}
-	doc["id"] = id
-	return json.Marshal(doc)
+
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil {
+		return nil, err
+	} else if tok != json.Delim('{') {
+		return nil, fmt.Errorf("expected a JSON object")
+	}
+
+	var out bytes.Buffer
+	out.WriteString(`{"id":`)
+	out.Write(rawID)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		if tok == "id" {
+			continue
+		}
+		rawKey, _ := json.Marshal(tok)
+		out.WriteByte(',')
+		out.Write(rawKey)
+		out.WriteByte(':')
+		out.Write(value)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	// Reject trailing data so malformed input is not accepted as a truncated
+	// document (json.Unmarshal enforces the same).
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("invalid JSON: unexpected data after top-level object")
+	}
+	out.WriteByte('}')
+	return out.Bytes(), nil
 }

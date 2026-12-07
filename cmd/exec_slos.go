@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -10,6 +11,7 @@ import (
 	"github.com/Dynatrace/dtctl/pkg/resources/slo"
 	"github.com/Dynatrace/dtctl/pkg/safety"
 	"github.com/Dynatrace/dtctl/pkg/stability"
+	"github.com/Dynatrace/dtctl/sdk/httpclient"
 )
 
 // execSLOCmd evaluates an SLO
@@ -31,7 +33,7 @@ Examples:
   dtctl exec slo my-slo-id
 
   # Evaluate with custom timeout (default: 30s)
-  dtctl exec slo my-slo-id --timeout 60
+  dtctl exec slo my-slo-id --timeout 60s
 
   # Output as JSON
   dtctl exec slo my-slo-id -o json
@@ -39,7 +41,7 @@ Examples:
   # Output as YAML
   dtctl exec slo my-slo-id -o yaml
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sloID := args[0]
 
@@ -54,7 +56,7 @@ Examples:
 			handler := slo.NewHandler(c)
 
 			// Start the evaluation
-			fmt.Fprintf(currentStdout(cmdContext(cmd)), "Starting SLO evaluation for %q...\n", sloID)
+			fmt.Fprintf(statusWriter(cmdContext(cmd)), "Starting SLO evaluation for %q...\n", sloID)
 			evalResult, err := handler.Evaluate(sloID)
 			if err != nil {
 				return err
@@ -62,10 +64,10 @@ Examples:
 
 			// Check if results are already available (immediate response)
 			if len(evalResult.EvaluationResults) > 0 {
-				fmt.Fprintf(currentStdout(cmdContext(cmd)), "SLO Evaluation Complete\n")
+				fmt.Fprintf(statusWriter(cmdContext(cmd)), "SLO Evaluation Complete\n")
 
 				// Check output format
-				if outputFormat(cmdContext(cmd)) == "" || outputFormat(cmdContext(cmd)) == "table" {
+				if humanView(cmdContext(cmd)) {
 					// Print in table format
 					printer := newPrinterCtx(cmdContext(cmd))
 					return printer.PrintList(evalResult.EvaluationResults)
@@ -83,13 +85,15 @@ Examples:
 			}
 
 			// Get timeout from flags
-			timeoutSeconds, _ := cmd.Flags().GetInt("timeout")
-			timeoutMs := timeoutSeconds * 1000
+			timeout, _ := cmd.Flags().GetDuration("timeout")
+			// Round a positive sub-millisecond value up: 0 would make the SDK
+			// omit the poll timeout parameter.
+			timeoutMs := int(math.Ceil(float64(timeout) / float64(time.Millisecond)))
 
 			// Poll for results with exponential backoff
-			fmt.Fprintf(currentStdout(cmdContext(cmd)), "Polling for evaluation results...\n")
+			fmt.Fprintf(statusWriter(cmdContext(cmd)), "Polling for evaluation results...\n")
 
-			ctx, cancel := context.WithTimeout(cmdContext(cmd), time.Duration(timeoutSeconds)*time.Second)
+			ctx, cancel := context.WithTimeout(cmdContext(cmd), timeout)
 			defer cancel()
 
 			pollInterval := 2 * time.Second
@@ -98,23 +102,23 @@ Examples:
 			for {
 				select {
 				case <-ctx.Done():
-					return fmt.Errorf("timeout waiting for SLO evaluation to complete")
+					return httpclient.Timeoutf("timeout waiting for SLO evaluation to complete")
 				default:
 					result, err := handler.PollEvaluation(evaluationToken, timeoutMs)
 					if err != nil {
 						// Check if it's a timeout or other error
 						if ctx.Err() != nil {
-							return fmt.Errorf("timeout waiting for SLO evaluation to complete")
+							return httpclient.Timeoutf("timeout waiting for SLO evaluation to complete")
 						}
 						return err
 					}
 
 					// Check if we have results
 					if len(result.EvaluationResults) > 0 {
-						fmt.Fprintf(currentStdout(cmdContext(cmd)), "\nSLO Evaluation Complete\n")
+						fmt.Fprintf(statusWriter(cmdContext(cmd)), "\nSLO Evaluation Complete\n")
 
 						// Check output format
-						if outputFormat(cmdContext(cmd)) == "" || outputFormat(cmdContext(cmd)) == "table" {
+						if humanView(cmdContext(cmd)) {
 							// Print in table format
 							printer := newPrinterCtx(cmdContext(cmd))
 							return printer.PrintList(result.EvaluationResults)
@@ -129,7 +133,7 @@ Examples:
 					// responsive to cancellation instead of blocking through it.
 					select {
 					case <-ctx.Done():
-						return fmt.Errorf("timeout waiting for SLO evaluation to complete")
+						return httpclient.Timeoutf("timeout waiting for SLO evaluation to complete")
 					case <-time.After(pollInterval):
 					}
 					if pollInterval < maxPollInterval {
@@ -142,19 +146,10 @@ Examples:
 			}
 		},
 	}
-	c.Flags().Int("timeout", 30, "timeout in seconds when polling for evaluation results")
+	strictTimeoutFlagVar(c.Flags(), 30*time.Second, "timeout when polling for evaluation results (a duration such as 30s)")
 	stability.MarkFlag(c, "timeout", stability.Experimental, pre10Since)
+	markSafetyOperation(c, safety.OperationRead)
 	stability.MarkStable(c)
+	markRunsDQL(c)
 	return c
-}
-
-func init() {
-	// SLO flags
-	// Becomes a duration flag in 1.0; a bare integer errors
-	// (contrib breaking-changes/timeout-duration.md).
-}
-
-// Declared stable: the invocation and output contract of this command is
-// additive-only. Stable is never implied -- see AGENTS.md "Stability Tiers".
-func init() {
 }

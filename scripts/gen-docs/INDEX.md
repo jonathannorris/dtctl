@@ -4,7 +4,7 @@
 
 | File | Title | Catalog stems | Mode |
 | --- | --- | --- | --- |
-| `resources/workflows.md` | Workflows | workflow, workflow-execution, wfe-task-result, scheduling-rule | generated |
+| `resources/workflows.md` | Workflows | workflow, workflow-execution, workflow-execution-task-result, scheduling-rule | generated |
 | `resources/dql-queries.md` | DQL Queries | - | authored |
 | `resources/dashboards-notebooks.md` | Dashboards & Notebooks | dashboard, notebook | generated |
 | `resources/slos.md` | SLOs | slo, slo-template | generated |
@@ -14,9 +14,9 @@
 | `resources/filter-segments.md` | Filter Segments | segment | generated |
 | `resources/lookup-tables.md` | Lookup Tables | lookup | generated |
 | `resources/extensions.md` | Extensions | extension, extension-config, hub-extension, hub-extension-release | generated |
-| `resources/app-engine.md` | App Engine | app, function, intent | generated |
+| `resources/app-engine.md` | App Engine | app, function, intent, sdk-version, runtime-type-definition | generated |
 | `resources/analyzers.md` | Analyzers | analyzer | generated |
-| `resources/copilot.md` | Davis CoPilot | copilot, copilot-skill | generated |
+| `resources/copilot.md` | Davis CoPilot | copilot, copilot-skill, nl2dql, dql2nl, document-search | generated |
 | `resources/anomaly-detectors.md` | Anomaly Detectors | anomaly-detector | generated |
 | `resources/live-debugger.md` | Live Debugger | breakpoint, snapshot | generated |
 | `resources/documents.md` | Documents & Trash | document, trash | generated |
@@ -63,7 +63,6 @@
 | query |
 | refresh |
 | reset |
-| sdk-version |
 | set |
 | set-context |
 | set-credentials |

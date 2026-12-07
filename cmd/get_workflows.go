@@ -7,11 +7,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
 
 	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/resources/resolver"
 	"github.com/Dynatrace/dtctl/pkg/resources/workflow"
 	"github.com/Dynatrace/dtctl/pkg/safety"
@@ -32,12 +29,13 @@ func validateAutomationChunkSize(chunk int64) error {
 	return nil
 }
 
-// titleCase converts s to title case using golang.org/x/text/cases. A new
-// Caser is allocated per call because cases.Caser is stateful and not safe
-// for concurrent use.
-func titleCase(s string) string {
-	return cases.Title(language.Und).String(s)
-}
+// Permitted values of the enum filters of get workflows and
+// get workflow-executions.
+var (
+	workflowTypes         = []string{"STANDARD", "SIMPLE"}
+	executionStates       = []string{"RUNNING", "SUCCESS", "ERROR", "CANCELLED", "UNKNOWN"}
+	executionTriggerTypes = []string{"Manual", "Schedule", "Event", "Workflow"}
+)
 
 // getWorkflowsCmd retrieves workflows
 var getWorkflowsCmd = newGetWorkflowsCmd()
@@ -61,14 +59,26 @@ Examples:
 
   # List only my workflows
   dtctl get workflows --mine
+
+  # Workflows whose title contains "deploy"
+  dtctl get workflows --search deploy
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "mine", "search", "type", "limit"); err != nil {
+				return err
+			}
+			workflowType, err := enumFlagValue(cmd, "type", workflowTypes)
+			if err != nil {
+				return err
+			}
+
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
 				return err
 			}
 
-			handler := workflow.NewHandler(c)
+			handler := workflow.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 			ap := enrichAgent(printer, "get", "workflow")
 
 			// Get specific workflow if ID provided
@@ -88,9 +98,7 @@ Examples:
 
 			// List workflows with filters
 			mineOnly, _ := cmd.Flags().GetBool("mine")
-			filterStr, _ := cmd.Flags().GetString("filter")
-			typeStr, _ := cmd.Flags().GetString("type")
-			triggerStr, _ := cmd.Flags().GetString("trigger")
+			search, _ := cmd.Flags().GetString("search")
 			limit, _ := cmd.Flags().GetInt64("limit")
 			limit = agentPageLimit(cmd, limit)
 
@@ -100,12 +108,8 @@ Examples:
 			}
 
 			filters := workflow.WorkflowFilters{
-				Search:      filterStr,
-				TriggerType: titleCase(strings.ToLower(triggerStr)),
-			}
-
-			if typeStr != "" {
-				filters.Type = strings.ToUpper(typeStr)
+				Search: search,
+				Type:   workflowType,
 			}
 
 			// If --mine flag is set, get current user ID and filter by owner
@@ -161,12 +165,13 @@ Examples:
 		},
 	}
 	c.Flags().Bool("mine", false, "Show only workflows owned by current user")
-	c.Flags().String("filter", "", "Search workflows by title")
-	c.Flags().String("type", "", "Filter by workflow type: standard or simple")
-	c.Flags().String("trigger", "", "Filter by trigger type: Manual, Schedule, Event")
-	stability.MarkFlag(c, "trigger", stability.Experimental, pre10Since)
+	c.Flags().String("search", "", "Show only workflows whose title contains this text")
+	c.Flags().String("type", "", "Filter by workflow type: "+strings.ToLower(strings.Join(workflowTypes, " or ")))
 	c.Flags().Int64("limit", 0, "Maximum number of workflows to return (0 = unlimited)")
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
+	markResolvesUserWithFlag(c, "mine")
+	stability.MarkFlagStable(c, "search") // replaces the substring --filter (#847)
 	addWatchFlags(c)
 	return c
 }
@@ -197,13 +202,26 @@ Examples:
   # Output as JSON
   dtctl get wfe -o json
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "workflow", "state", "trigger", "started-since", "started-until", "limit"); err != nil {
+				return err
+			}
+			state, err := enumFlagValue(cmd, "state", executionStates)
+			if err != nil {
+				return err
+			}
+			trigger, err := enumFlagValue(cmd, "trigger", executionTriggerTypes)
+			if err != nil {
+				return err
+			}
+
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
 				return err
 			}
 
-			handler := workflow.NewExecutionHandler(c)
+			handler := workflow.NewExecutionHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 			ap := enrichAgent(printer, "get", "workflow-execution")
 
 			// Get specific execution if ID provided
@@ -222,8 +240,6 @@ Examples:
 
 			// List executions (optionally filtered)
 			limit, _ := cmd.Flags().GetInt64("limit")
-			stateStr, _ := cmd.Flags().GetString("state")
-			triggerStr, _ := cmd.Flags().GetString("trigger")
 			sinceStr, _ := cmd.Flags().GetString("started-since")
 			untilStr, _ := cmd.Flags().GetString("started-until")
 
@@ -238,8 +254,8 @@ Examples:
 
 			list, err := handler.List(workflow.ExecutionFilters{
 				WorkflowID:   workflowFilter,
-				State:        strings.ToUpper(stateStr),
-				TriggerType:  titleCase(strings.ToLower(triggerStr)),
+				State:        state,
+				TriggerType:  trigger,
 				StartedSince: since,
 				StartedUntil: until,
 			}, limit)
@@ -269,10 +285,11 @@ Examples:
 	}
 	c.Flags().StringVarP(&workflowFilter, "workflow", "w", "", "Filter executions by workflow ID")
 	c.Flags().Int64("limit", 100, "Maximum number of executions to return (max 1000)")
-	c.Flags().String("state", "", "Filter by state: RUNNING, SUCCESS, ERROR, CANCELLED, UNKNOWN")
-	c.Flags().String("trigger", "", "Filter by trigger type: Manual, Schedule, Event, Workflow")
+	c.Flags().String("state", "", "Filter by state: "+strings.Join(executionStates, ", "))
+	c.Flags().String("trigger", "", "Filter by trigger type: "+strings.Join(executionTriggerTypes, ", "))
 	c.Flags().String("started-since", "", "Show executions started at or after this time (a duration ago such as 7d, YYYY-MM-DD or ISO 8601)")
 	c.Flags().String("started-until", "", "Show executions started at or before this time (YYYY-MM-DD = end of day 23:59:59, or ISO 8601)")
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
 	return c
 }
@@ -298,7 +315,7 @@ Examples:
   # Delete without confirmation
   dtctl delete workflow "My Workflow" -y
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 
@@ -313,13 +330,13 @@ Examples:
 			}
 
 			// Resolve name to ID
-			res := resolver.NewResolver(c)
+			res := resolver.NewResolver(c).WithWorkflowAdminAccess(adminAccessRequested(cmd))
 			workflowID, err := res.ResolveID(resolver.TypeWorkflow, identifier)
 			if err != nil {
 				return err
 			}
 
-			handler := workflow.NewHandler(c)
+			handler := workflow.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get workflow details for confirmation and ownership check
 			wf, err := handler.Get(workflowID)
@@ -340,7 +357,7 @@ Examples:
 
 			// Confirm deletion unless --force or --plain
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
-				if !prompt.ConfirmDeletionWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), "workflow", wf.Title, workflowID) {
+				if !confirmDeletion(cmdContext(cmd), "workflow", wf.Title, workflowID) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Deletion cancelled")
 					return nil
 				}
@@ -372,15 +389,34 @@ Examples:
 	}
 	c.Flags().BoolVarP(&forceDelete, "yes", "y", false, "Skip confirmation prompt")
 	markPrompts(c, "yes", "dry-run")
+	addWorkflowAdminAccessFlag(c)
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 
 // parseExecTime parses a date string as YYYY-MM-DD or ISO 8601 and returns RFC3339.
 // When endOfDay is true and input is date-only, the time is set to 23:59:59.
 func parseExecTime(s string, endOfDay bool) (string, error) {
+	// Omission is decided by the input, not the instant: an explicit
+	// 0001-01-01T00:00:00Z is the zero time.Time but still a bound.
 	if s == "" {
 		return "", nil
+	}
+	t, err := parseExecInstant(s, endOfDay)
+	if err != nil {
+		return "", err
+	}
+	return t.Format(time.RFC3339), nil
+}
+
+// parseExecInstant is parseExecTime's parser, returning the instant at full
+// precision (UTC): fractional seconds survive, and a date-only upper bound is
+// the last instant of that day, 23:59:59.999999999. A caller that formats the
+// result to whole seconds, as parseExecTime does, sees 23:59:59.
+func parseExecInstant(s string, endOfDay bool) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
 	}
 	// Common ISO 8601 date-time forms (with/without seconds, with/without zone).
 	for _, layout := range []string{
@@ -390,22 +426,22 @@ func parseExecTime(s string, endOfDay bool) (string, error) {
 		"2006-01-02T15:04",       // no seconds, no zone
 	} {
 		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC().Format(time.RFC3339), nil
+			return t.UTC(), nil
 		}
 	}
 	// A duration ago ("7d", "12h"), as --from takes it elsewhere.
 	if d, err := parseAgo(s); err == nil {
-		return time.Now().Add(-d).UTC().Format(time.RFC3339), nil
+		return time.Now().Add(-d).UTC(), nil
 	}
 	// Fall back to date-only
 	t, err := time.Parse("2006-01-02", s)
 	if err != nil {
-		return "", fmt.Errorf("use a duration ago (7d, 12h), YYYY-MM-DD or ISO 8601 (e.g. 2006-01-02T15:04:05Z)")
+		return time.Time{}, fmt.Errorf("use a duration ago (7d, 12h), YYYY-MM-DD or ISO 8601 (e.g. 2006-01-02T15:04:05Z)")
 	}
 	if endOfDay {
-		t = t.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+		t = t.AddDate(0, 0, 1).Add(-time.Nanosecond)
 	}
-	return t.UTC().Format(time.RFC3339), nil
+	return t.UTC(), nil
 }
 
 // Declared stable: the invocation and output contract of these commands is

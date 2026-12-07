@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/config"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/resources/livedebugger"
 	"github.com/Dynatrace/dtctl/pkg/safety"
 )
@@ -81,6 +80,7 @@ Examples:
 			if err != nil {
 				return err
 			}
+			attachWorkspaceRulesRetryNotice(cmdContext(cmd), handler)
 
 			workspaceResp, workspaceID, err := handler.GetOrCreateWorkspace(currentProjectPath())
 			if err != nil {
@@ -135,7 +135,7 @@ Examples:
 	}
 	c.Flags().Bool("all", false, "Delete all breakpoints in the current workspace")
 	c.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
-	markPrompts(c, "yes")
+	markPrompts(c, "yes", "dry-run")
 	markLiveDebuggerExperimental(c)
 	return c
 }
@@ -154,7 +154,7 @@ func validateDeleteBreakpointArgs(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) != 1 {
-		return cobra.ExactArgs(1)(cmd, args)
+		return exactArgs(1)(cmd, args)
 	}
 
 	return nil
@@ -169,15 +169,19 @@ func runDeleteAllBreakpointsWithOps(ctx context.Context, handler *livedebugger.H
 		return printBreakpointMessage(ctx, "delete", "No breakpoints found in the current workspace")
 	}
 
-	if !yes && !plainMode(ctx) {
-		confirmMsg := fmt.Sprintf("Delete ALL %d breakpoint(s) in the current workspace?", len(rows))
-		if !prompt.ConfirmWith(currentStdin(ctx), currentStdout(ctx), confirmMsg) {
-			return printBreakpointMessage(ctx, "delete", "Deletion cancelled")
-		}
+	// A dry run deletes nothing, so it asks nothing, as the other deletes do.
+	if dryRun(ctx) {
+		return newDryRunReportCtx(ctx, "delete", "breakpoint").
+			Linef("Dry run: would delete %d breakpoint(s) from the current workspace", len(rows)).
+			Detail("count", "%d", len(rows)).
+			Print()
 	}
 
-	if dryRun(ctx) {
-		return printBreakpointMessage(ctx, "delete", fmt.Sprintf("Dry run: would delete %d breakpoint(s) from the current workspace", len(rows)))
+	if !yes && !plainMode(ctx) {
+		confirmMsg := fmt.Sprintf("Delete ALL %d breakpoint(s) in the current workspace?", len(rows))
+		if !confirm(ctx, confirmMsg) {
+			return printBreakpointMessage(ctx, "delete", "Deletion cancelled")
+		}
 	}
 
 	deleteResp, err := ops.deleteAll(handler, workspaceID)
@@ -213,27 +217,34 @@ func runDeleteBreakpointRowsWithOps(ctx context.Context, handler *livedebugger.H
 		return nil
 	}
 
+	// One report for every matching row: printing a message per row put one
+	// agent envelope per breakpoint on stdout, which no caller can decode as a
+	// single JSON value (#812).
+	if dryRun(ctx) {
+		report := newDryRunReportCtx(ctx, "delete", "breakpoint")
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			report.Linef("Dry run: would delete breakpoint %s (%s)", row.ID, formatBreakpointLocation(row))
+			ids = append(ids, row.ID)
+		}
+		return report.
+			Detail("ids", "%s", strings.Join(ids, ",")).
+			Detail("count", "%d", len(rows)).
+			Print()
+	}
+
 	if !yes && !plainMode(ctx) {
 		if len(rows) == 1 {
 			row := rows[0]
-			if !prompt.ConfirmDeletionWith(currentStdin(ctx), currentStdout(ctx), "breakpoint", formatBreakpointLocation(row), row.ID) {
+			if !confirmDeletion(ctx, "breakpoint", formatBreakpointLocation(row), row.ID) {
 				return printBreakpointMessage(ctx, "delete", "Deletion cancelled")
 			}
 		} else {
 			confirmMsg := fmt.Sprintf("Delete %d breakpoint(s) at %s?", len(rows), formatBreakpointLocation(rows[0]))
-			if !prompt.ConfirmWith(currentStdin(ctx), currentStdout(ctx), confirmMsg) {
+			if !confirm(ctx, confirmMsg) {
 				return printBreakpointMessage(ctx, "delete", "Deletion cancelled")
 			}
 		}
-	}
-
-	if dryRun(ctx) {
-		for _, row := range rows {
-			if err := printBreakpointMessage(ctx, "delete", fmt.Sprintf("Dry run: would delete breakpoint %s (%s)", row.ID, formatBreakpointLocation(row))); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
 
 	deletedRows := make([]breakpointRow, 0, len(rows))

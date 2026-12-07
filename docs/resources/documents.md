@@ -76,6 +76,25 @@ dtctl create document -f my-app-config.yaml
 dtctl create document -f config.yaml --type acme:config --id acme-config --set env=prod
 ```
 
+Markdown documents take plain markdown, not YAML or JSON. With `--type markdown` (or a `.md`/`.markdown` file and no `--type`) the file is uploaded unchanged as `text/markdown`, so the Documents app renders it as written. The name comes from `--name`, else the first `# heading`, else the file name:
+
+```bash
+# Create a markdown document
+dtctl create document -f strategy.md --name "Team strategy"
+
+# Overwrite an existing markdown document (the body is replaced, history via --create-snapshot)
+dtctl update document -f strategy.md --id <document-id> --create-snapshot
+dtctl apply -f strategy.md --id <document-id>
+```
+
+`apply` and `update document` keep the document's name unless the file is created new. `get document <id> -o yaml` shows the markdown body under `content:` as a block string, and that export applies back as it is: a JSON or YAML file with `type: markdown` uploads its `content` string as the body, and its `id`, `name`, `description` and `labels` apply where no flag sets them. `content` must be a string.
+
+```bash
+dtctl get document <id> -o yaml > strategy.yaml
+# edit strategy.yaml...
+dtctl apply -f strategy.yaml
+```
+
 Round-trip: export, edit, and re-import (type and id are read from the file):
 
 ```bash
@@ -121,7 +140,13 @@ dtctl unshare document my-launchpad --environment public
 dtctl unshare document my-launchpad --environment link,public   # undo both
 ```
 
-`apply --share-environment[=read|read-write]` still does both halves for applied notebooks and dashboards, but is deprecated (removal planned in 0.48.0): apply the file, then run `share document <id> --environment link,public` on the IDs `apply -o json` returns.
+To share an applied notebook or dashboard with the environment, apply the file, then run `share document <id> --environment link,public` on the IDs `apply -o json` returns. `--environment` is experimental: a context pinned to `--min-stability stable` (and every embedded request, whose floor defaults to `stable`) rejects it unless the flag is admitted as an exception. Admit it before applying, so the document is not left applied but unshared:
+
+```bash
+dtctl config set-context prod-agent --stability-exception 'share document --environment'
+```
+
+See [STABILITY.md](../STABILITY.md) for floors and exceptions.
 
 Version history and deletion (same commands work for `document` or `trash`):
 
@@ -131,10 +156,13 @@ dtctl restore document doc-123 5
 
 dtctl delete document doc-123
 dtctl get trash
+dtctl get trash --deleted-since 7d
 dtctl describe trash doc-123
 dtctl restore trash doc-123
 dtctl delete trash doc-123 --permanent
 ```
+
+`get trash --deleted-after`/`--deleted-before` are deprecated in favour of `--deleted-since`/`--deleted-until` (removal planned in 1.0.0). `--deleted-after DATE` and `--deleted-since DATE` mean the same thing, but the upper bound does not: `--deleted-before DATE` stops at midnight at the *start* of DATE, while `--deleted-until DATE` includes the whole day. To keep the old bound, pass the midnight explicitly: `--deleted-before 2024-12-31` becomes `--deleted-until 2024-12-31T00:00:00Z`.
 
 ## Notes
 

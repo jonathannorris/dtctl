@@ -180,7 +180,7 @@ _read-only | access: read_
 | extension-config | `extensions:configurations:read` |
 | function | `app-engine:apps:run` |
 | group | `iam:groups:read` |
-| hub-extensions | `hub:catalog:read` |
+| hub-extension | `hub:catalog:read` |
 | intent | `app-engine:apps:run` |
 | license | `app-engine:apps:run` |
 | lookup | `storage:files:read` |
@@ -257,7 +257,7 @@ _mutating | access: write | safety: OperationUpdate_
 | document | `document:documents:write` |
 | notebook | `document:documents:write` |
 | segment | `storage:filter-segments:write` |
-| setting | `settings:objects:write` |
+| settings | `settings:objects:write` |
 | workflow | `automation:workflows:write` |
 
 Subcommands:
@@ -349,6 +349,7 @@ _read-only | access: read_
 | lookups | `storage:files:read` |
 | notebooks | `document:documents:read` |
 | notifications | `notification:notifications:read` |
+| runtime-type-definitions | `app-engine:functions:run` |
 | scheduling-rules | `automation:rules:read` |
 | sdk-versions | `app-engine:apps:run` |
 | segments | `storage:filter-segments:read` |
@@ -356,10 +357,10 @@ _read-only | access: read_
 | settings-schemas | `settings:schemas:read` |
 | slo-templates | `slo:objective-templates:read` |
 | slos | `slo:slos:read`, `slo:objective-templates:read` |
-| snapshots | `dev-obs:breakpoints:set` |
+| snapshots | `dev-obs:breakpoints:set`, `storage:application.snapshots:read` |
 | trash | `document:trash.documents:read` |
 | users | `iam:users:read` |
-| wfe-task-result | `automation:workflows:read` |
+| workflow-execution-task-result | `automation:workflows:read` |
 | workflow-executions | `automation:workflows:read` |
 | workflows | `automation:workflows:read` |
 

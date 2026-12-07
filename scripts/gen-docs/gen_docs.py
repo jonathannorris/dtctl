@@ -46,7 +46,13 @@ DEFAULT_RESOURCE = "workflows"
 
 def load_catalog(path: Path) -> dict:
     with path.open("r", encoding="utf-8") as f:
-        return json.load(f)
+        catalog = json.load(f)
+    # An agent-mode dump wraps the catalog in {"ok": ..., "result": ...}; reading
+    # it as a catalog finds no resources and writes every table as _(none)_.
+    if isinstance(catalog, dict) and "verbs" not in catalog and "result" in catalog:
+        sys.exit(f"{path}: looks like an agent-mode envelope, not a catalog; "
+                 "dump it with `dtctl commands --full -o json --no-agent`")
+    return catalog
 
 
 # A `resource_scopes` entry maps each access level to its scope list, plus an
@@ -117,15 +123,19 @@ def build_resource_index(catalog: dict) -> dict[str, list[dict]]:
             continue
         resources = info.get("resources") or []
         scopes_by_resource = info.get("required_scopes_by_resource") or {}
+        # A resource may declare its own safety operation (`exec slo` only
+        # reads although `exec` as a family creates).
+        ops_by_resource = info.get("resource_safety_operations") or {}
         for raw_resource in sorted(resources):
             canon = canonical_resource(raw_resource, known_resources)
+            op = ops_by_resource.get(raw_resource)
             record = {
                 "verb": verb,
                 "resource_as_written": raw_resource,
                 "description": info.get("description", ""),
-                "mutating": bool(info.get("mutating", False)),
+                "mutating": (op != "OperationRead") if op else bool(info.get("mutating", False)),
                 "access": info.get("access"),
-                "safety_operation": info.get("safety_operation"),
+                "safety_operation": op or info.get("safety_operation"),
                 "required_scopes": scopes_by_resource.get(raw_resource, []),
                 "verb_flags": info.get("flags") or {},
                 "required_args": info.get("required_args") or [],

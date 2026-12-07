@@ -71,6 +71,7 @@ These verdicts are retention-scoped: a stream that received data once last week
 reads as present. To ask whether data is arriving for one source right now — after
 an instrumentation change or an ingest — use 'dtctl inventory arrivals'.
 `,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, c, err := setupClient(cmdContext(cmd))
 			if err != nil {
@@ -132,6 +133,7 @@ an instrumentation change or an ingest — use 'dtctl inventory arrivals'.
 	}
 	stability.Mark(c, stability.Experimental, "0.39.0")
 	addInventoryDiscoveryFlags(c)
+	markScopesDQL(c)
 	return c
 }
 
@@ -179,25 +181,18 @@ func (r *inventoryRunner) RunQuery(ctx context.Context, dql string) (*inventory.
 	if err != nil {
 		return nil, err
 	}
-	if resp == nil {
-		return nil, context.Canceled
-	}
 	cause := inventory.FirstTruncationCause(resp.GetNotifications())
 	// Sampled comes from the response, never from what the probe asked for:
 	// Grail declines to sample several data objects and rounds every ratio
 	// down to a power of ten, reporting both as a warning on a 200. This flag
 	// is what keeps the SDK from extrapolating a count that was never sampled.
-	sampled := false
-	if meta := resp.GetMetadata(); meta != nil {
-		sampled = meta.Sampled
-	}
 	return &inventory.RunResult{
 		Records:         resp.GetRecords(),
 		Seconds:         time.Since(start).Seconds(),
 		Truncated:       cause != "",
 		TruncationCause: cause,
 		ColumnTypes:     inventory.ColumnTypesOf(resp.GetTypes()),
-		Sampled:         sampled,
+		Sampled:         inventory.SampledOf(resp.GetMetadata()),
 	}, nil
 }
 

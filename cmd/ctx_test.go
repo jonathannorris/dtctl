@@ -10,6 +10,7 @@ import (
 
 	"github.com/adrg/xdg"
 
+	"github.com/Dynatrace/dtctl/pkg/client"
 	"github.com/Dynatrace/dtctl/pkg/config"
 )
 
@@ -18,7 +19,7 @@ func setupCtxTestConfig(t *testing.T) string {
 	t.Helper()
 
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	t.Cleanup(func() { xdg.Reload() })
 
@@ -233,8 +234,16 @@ func TestCtxSetCmd(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for invalid safety level")
 		}
-		if !strings.Contains(err.Error(), "invalid safety level") {
-			t.Errorf("expected error about invalid safety level, got %q", err.Error())
+		want := `invalid safety level "invalid-level" (valid values: readonly, readwrite-mine, readwrite-all, dangerously-unrestricted)`
+		if err.Error() != want {
+			t.Errorf("error = %q\nwant    %q", err.Error(), want)
+		}
+		// The same usage error as auth login: exit 2, one agent-mode code.
+		if detail := errorToDetail(context.Background(), err); detail.Code != "validation_error" {
+			t.Errorf("code %q, want validation_error", detail.Code)
+		}
+		if got := exitCodeForError(err); got != client.ExitUsageError {
+			t.Errorf("exit code %d, want %d", got, client.ExitUsageError)
 		}
 	})
 }
@@ -292,8 +301,9 @@ func TestCtxDeleteCmd(t *testing.T) {
 }
 
 func TestCtxTokenCmd(t *testing.T) {
+	clearAgentEnvVars(t)
 	tmpDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	isolateConfigHome(t, tmpDir)
 	xdg.Reload()
 	t.Cleanup(func() { xdg.Reload() })
 

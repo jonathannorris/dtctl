@@ -156,6 +156,8 @@ document:trash.documents:restore,
 automation:workflows:read,
 automation:workflows:write,
 automation:workflows:run,
+automation:workflows:admin,
+settings:objects:admin,
 dev-obs:breakpoints:set,
 slo:slos:read,
 slo:slos:write,
@@ -238,6 +240,8 @@ document:trash.documents:delete,
 automation:workflows:read,
 automation:workflows:write,
 automation:workflows:run,
+automation:workflows:admin,
+settings:objects:admin,
 dev-obs:breakpoints:set,
 slo:slos:read,
 slo:slos:write,
@@ -322,6 +326,17 @@ A few flags reach a second API, so they need a scope the resource itself does no
 | Command | Flag | Extra scope |
 | --- | --- | --- |
 | `dtctl get documents` / `dashboards` / `notebooks` | `--admin-access` | `document:documents:admin` |
+| `dtctl get workflows` / `workflow-executions` / `workflow-execution-task-result` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl describe workflow` / `workflow-execution` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl edit workflow` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl delete workflow` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl history workflow` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl restore workflow` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl logs workflow-execution` | `--admin-access` | `automation:workflows:admin` |
+| `dtctl get settings` | `--admin-access` | `settings:objects:admin` |
+| `dtctl describe settings` | `--admin-access` | `settings:objects:admin` |
+| `dtctl edit settings` | `--admin-access` | `settings:objects:admin` |
+| `dtctl delete settings` | `--admin-access` | `settings:objects:admin` |
 | `dtctl update extension` / `extensions` | `--with-configurations` | `extensions:configurations:read`, `extensions:configurations:write` |
 | `dtctl unshare document` / `dashboard` / `notebook` | `--user`, `--group` | `document:direct-shares:write` |
 | `dtctl unshare document` / `dashboard` / `notebook` | `--all` | `document:direct-shares:delete` |
@@ -329,6 +344,20 @@ A few flags reach a second API, so they need a scope the resource itself does no
 Without the extra scope the flag fails with `403 Insufficient permissions`, while the same command without it succeeds — which is why the scope is not declared on the resource. `dtctl unshare` always needs `--user`, `--group` or `--all`. With only `--user`/`--group` it writes the direct share and needs the write scope; with only `--all` it deletes the share and needs the delete scope. A command line that sets `--all` together with `--user` or `--group` asks for both scopes.
 
 `dtctl auth login` requests `document:documents:admin` at the `readwrite-all` and `dangerously-unrestricted` safety levels (not at `readonly` or `readwrite-mine`, which exist to keep other users' documents out of reach). The scope alone is not enough: the tenant's IAM policy must also grant the `document:documents:admin` permission — a user without it can still log in, the API just keeps refusing `--admin-access`. OAuth sessions created before dtctl requested the scope do not carry it; run `dtctl auth login` again to pick it up.
+
+The workflow commands' `--admin-access` (Workflow admin mode in the Workflows app), and `dtctl apply --admin-access` for a workflow file, work the same way with `automation:workflows:admin`: login requests it at the same two levels, the tenant's IAM policy must grant the permission of the same name, and without either the Automation API answers `403 Only admins can request admin access.` The safety level does not substitute for it: even `dangerously-unrestricted` only decides what dtctl will attempt, so a workflow you neither own nor were shared stays a `403 Only workflow owner can perform this action` until you pass `--admin-access`.
+
+The settings commands' `--admin-access`, and `dtctl apply --admin-access` for a settings object, do the same for the Settings API with `settings:objects:admin`: login requests it at the same two levels, the tenant's IAM policy must grant the permission of the same name, and without either the API answers `403 Missing permission settings:objects:admin`. Without the flag, a schema with owner-based access control (OpenPipeline pipelines, for one) lists only the objects you own or were shared, and refuses to change the others.
+
+### Scopes of development-tier commands
+
+A development-tier command is not registered until you opt in to its feature (see [Stability](STABILITY.md)), and neither are its scopes: `dtctl auth login` requests them only while the feature is enabled, so a login without the opt-in asks for exactly the scopes it did before the command existed. They are also left out of the generated tables below.
+
+| Feature | Commands | Scopes requested at login when enabled |
+| --- | --- | --- |
+| `feature-management` | `dtctl get feature-management ...`, `dtctl describe feature-management ...` (alias `fm`) | `feature-management:projects:read`, `feature-management:release-stages:read`, `feature-management:features:read`, `feature-management:release-stage-targetings:read`, `feature-management:context-attributes:read`, `feature-management:sdk-keys:read` |
+
+Enable the feature first, then log in again to pick the scopes up: `DTCTL_DEVELOPMENT=feature-management dtctl auth login`. With the feature enabled, `dtctl --check-scopes` reports each `fm` command's requirement, keyed by the group's canonical name (`feature-management/project`, `feature-management/feature-targeting`, ...) whichever alias was typed; `get fm overrides` and `describe fm override` need the projects, features and release-stages read scopes together, and `get fm sdk-keys` needs the release-stages read scope with the sdk-keys one, since without `--stage` it lists every stage's keys.
 
 ### Endpoints that accept one of several scopes
 
@@ -413,6 +442,7 @@ Generated reference of the API token scopes each resource requires, grouped by s
 | openpipeline-dql-processor | `openpipeline:configurations:read` |
 | openpipeline-matcher | `openpipeline:configurations:read` |
 | preview-processor | `openpipeline:configurations:read` |
+| runtime-type-definition | `app-engine:functions:run` |
 | scheduling-rule | `automation:rules:read` |
 | sdk-version | `app-engine:apps:run` |
 | segment | `storage:filter-segments:read` |
@@ -423,11 +453,12 @@ Generated reference of the API token scopes each resource requires, grouped by s
 | slo | `slo:slos:read` |
 | slo-template | `slo:objective-templates:read` |
 | snapshot | `dev-obs:breakpoints:set` |
+| snapshot | `storage:application.snapshots:read` |
 | trash | `document:trash.documents:read` |
 | user | `iam:users:read` |
-| wfe-task-result | `automation:workflows:read` |
 | workflow | `automation:workflows:read` |
 | workflow-execution | `automation:workflows:read` |
+| workflow-execution-task-result | `automation:workflows:read` |
 
 ### run
 
@@ -435,7 +466,10 @@ Generated reference of the API token scopes each resource requires, grouped by s
 | --- | --- |
 | analyzer | `davis:analyzers:execute` |
 | copilot | `davis-copilot:conversations:execute` |
+| document-search | `davis-copilot:document-search:execute` |
+| dql2nl | `davis-copilot:dql2nl:execute` |
 | function | `app-engine:functions:run` |
+| nl2dql | `davis-copilot:nl2dql:execute` |
 | profiling | `storage:entities:read` |
 | profiling | `storage:profiles:read` |
 | slo | `slo:slos:read` |

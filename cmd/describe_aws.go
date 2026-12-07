@@ -23,7 +23,7 @@ func newDescribeAWSConnectionCmd() *cobra.Command {
 		Use:     "connection <id-or-name>",
 		Aliases: []string{"connections", "awsconn"},
 		Short:   "Show details of an AWS connection",
-		Args:    cobra.ExactArgs(1),
+		Args:    exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
@@ -31,16 +31,12 @@ func newDescribeAWSConnectionCmd() *cobra.Command {
 			}
 
 			h := awsconnection.NewHandler(c)
-			identifier := args[0]
-			item, err := h.FindByName(identifier)
+			item, err := resolveAWSConnection(args[0], h)
 			if err != nil {
-				item, err = h.Get(identifier)
-				if err != nil {
-					return fmt.Errorf("aws connection with name or ID %q not found", identifier)
-				}
+				return err
 			}
 
-			if outputFormat(cmdContext(cmd)) == "table" {
+			if humanView(cmdContext(cmd)) {
 				const w = 6
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "ID:", w, "%s", item.ObjectID)
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "Name:", w, "%s", item.Value.Name)
@@ -68,7 +64,7 @@ func newDescribeAWSMonitoringConfigCmd() *cobra.Command {
 		Use:     "monitoring <id-or-name>",
 		Aliases: []string{"monitoring-config", "monitoring-configs", "awsmon"},
 		Short:   "Show details of an AWS monitoring configuration",
-		Args:    cobra.ExactArgs(1),
+		Args:    exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 
@@ -91,7 +87,7 @@ func newDescribeAWSMonitoringConfigCmd() *cobra.Command {
 				}
 			}
 
-			if outputFormat(cmdContext(cmd)) == "table" {
+			if humanView(cmdContext(cmd)) {
 				const w = 13
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "ID:", w, "%s", item.ObjectID)
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "Description:", w, "%s", item.Value.Description)
@@ -141,6 +137,7 @@ func newDescribeAWSMonitoringConfigCmd() *cobra.Command {
 		},
 	}
 	stability.MarkStable(c)
+	markRunsDQL(c)
 	return c
 }
 

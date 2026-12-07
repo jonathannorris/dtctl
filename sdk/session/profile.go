@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ProfileEnvVar is the environment variable that selects the active command
@@ -23,14 +24,14 @@ type Profile struct {
 	// Name is the profile's key in the profiles map (or the built-in preset
 	// name). It is populated at resolution time and never serialized — the map
 	// key already carries it.
-	Name string `yaml:"-"`
+	Name string `json:"-" yaml:"-"`
 	// Description is a human-readable summary of the profile's purpose.
-	Description string `yaml:"description,omitempty"`
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	// Commands is the allowlist of command-path prefixes. An entry matches a
 	// command when it equals or is a segment-prefix of that command's path, so
 	// listing a parent verb (e.g. "describe") includes its whole subtree. There
 	// is no denylist — everything not matched (and not always-available) is masked.
-	Commands []string `yaml:"commands,omitempty"`
+	Commands []string `json:"commands,omitempty" yaml:"commands,omitempty"`
 }
 
 // alwaysAvailableCommands is the irreducible core allowed regardless of the
@@ -185,21 +186,37 @@ func (p *Profile) Validate() error {
 //  3. it is an ancestor of an allowlisted entry (the path is a segment-prefix of
 //     the entry — a parent verb stays reachable so its allowed child can be run).
 //
-// Everything else is masked.
+// Everything else is masked. A parent allowed only to reach an entry must not
+// run on its own; see AllowsOnlyAsAncestor.
 func (p *Profile) Allows(path string) bool {
+	return p.grants(path) || p.AllowsOnlyAsAncestor(path)
+}
+
+// AllowsOnlyAsAncestor reports whether path is allowed only because an entry
+// sits below it. Such a command stays visible so the entry can be reached,
+// but must not run on its own: "apply extension-config" does not allow
+// "apply -f <file>".
+func (p *Profile) AllowsOnlyAsAncestor(path string) bool {
+	if p.grants(path) {
+		return false
+	}
+	for _, entry := range p.Commands {
+		if segmentPrefix(path, entry) {
+			return true
+		}
+	}
+	return false
+}
+
+// grants reports whether path is always available or at or below an entry.
+func (p *Profile) grants(path string) bool {
 	for _, entry := range alwaysAvailableCommands {
 		if segmentPrefix(entry, path) {
 			return true
 		}
 	}
 	for _, entry := range p.Commands {
-		// Command is at/under an allowed entry.
 		if segmentPrefix(entry, path) {
-			return true
-		}
-		// Command is an ancestor of an allowed entry — keep parents reachable so
-		// their allowed children can be invoked and appear in the catalog.
-		if segmentPrefix(path, entry) {
 			return true
 		}
 	}
@@ -210,7 +227,50 @@ func (p *Profile) Allows(path string) bool {
 // path. Segments are split on whitespace, so "get" is a prefix of "get
 // workflows" but not of an unrelated "getterm"-style command. An empty prefix
 // never matches (the root command is handled separately by the caller).
+//
+// Building the command tree calls it for every command against every entry,
+// several times, so it compares the two strings in place, byte by byte, and
+// stops at the first difference. On reaching a byte outside ASCII, which may
+// start a Unicode space, it splits the strings as strings.Fields does.
 func segmentPrefix(prefix, path string) bool {
+	i, j := 0, 0
+	matched := false
+	for {
+		for i < len(prefix) && asciiSpace[prefix[i]] {
+			i++
+		}
+		for j < len(path) && asciiSpace[path[j]] {
+			j++
+		}
+		if i == len(prefix) {
+			return matched
+		}
+		for ; i < len(prefix) && !asciiSpace[prefix[i]]; i, j = i+1, j+1 {
+			switch {
+			case prefix[i] >= utf8.RuneSelf || j < len(path) && path[j] >= utf8.RuneSelf:
+				return segmentPrefixFields(prefix, path)
+			case j == len(path) || path[j] != prefix[i]:
+				return false
+			}
+		}
+		// The prefix's segment ended; the path's must end with it.
+		switch {
+		case j == len(path) || asciiSpace[path[j]]:
+			matched = true
+		case path[j] >= utf8.RuneSelf:
+			return segmentPrefixFields(prefix, path)
+		default:
+			return false
+		}
+	}
+}
+
+// asciiSpace marks the ASCII bytes unicode.IsSpace reports as space.
+var asciiSpace = [256]bool{'\t': true, '\n': true, '\v': true, '\f': true, '\r': true, ' ': true}
+
+// segmentPrefixFields is segmentPrefix for strings that may hold a Unicode
+// space.
+func segmentPrefixFields(prefix, path string) bool {
 	ps := strings.Fields(prefix)
 	xs := strings.Fields(path)
 	if len(ps) == 0 || len(ps) > len(xs) {

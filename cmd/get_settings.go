@@ -6,7 +6,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/resources/settings"
 	"github.com/Dynatrace/dtctl/pkg/safety"
 	"github.com/Dynatrace/dtctl/pkg/stability"
@@ -32,7 +31,11 @@ Examples:
   # Output as JSON
   dtctl get settings-schemas -o json
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "limit"); err != nil {
+				return err
+			}
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
 				return err
@@ -84,8 +87,15 @@ Examples:
 
   # Output as JSON
   dtctl get settings --schema builtin:openpipeline.logs.pipelines -o json
+
+  # List every object of the schema, including other users' (admin access)
+  dtctl get settings --schema builtin:openpipeline.logs.pipelines --admin-access
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "schema", "scope", "limit"); err != nil {
+				return err
+			}
 			schemaID, _ := cmd.Flags().GetString("schema")
 			scope, _ := cmd.Flags().GetString("scope")
 
@@ -94,7 +104,7 @@ Examples:
 				return err
 			}
 
-			handler := settings.NewHandler(c)
+			handler := settings.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get specific object if ID provided
 			if len(args) > 0 {
@@ -120,6 +130,7 @@ Examples:
 	}
 	c.Flags().String("schema", "", "Schema ID (required when listing settings objects)")
 	c.Flags().String("scope", "", "Scope to filter settings (e.g., 'environment')")
+	addSettingsAdminAccessFlag(c)
 	stability.MarkStable(c)
 	// Required only when listing, so only an explicitly empty value is rejected.
 	rejectEmptyFlag(c, "schema")
@@ -142,9 +153,12 @@ Examples:
 
   # Delete without confirmation
   dtctl delete settings <object-id> -y
+
+  # Delete an object owned by another user (admin access)
+  dtctl delete settings <object-id> --admin-access
 `,
 		Aliases: []string{"setting"},
-		Args:    cobra.ExactArgs(1),
+		Args:    exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			objectID := args[0]
 
@@ -153,7 +167,7 @@ Examples:
 				return err
 			}
 
-			handler := settings.NewHandler(c)
+			handler := settings.NewHandler(c).WithAdminAccess(adminAccessRequested(cmd))
 
 			// Get current settings object for confirmation
 			obj, err := handler.Get(objectID)
@@ -171,7 +185,7 @@ Examples:
 				if summary == "" {
 					summary = obj.SchemaID
 				}
-				if !prompt.ConfirmDeletionWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), "settings object", summary, objectID) {
+				if !confirmDeletion(cmdContext(cmd), "settings object", summary, objectID) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Deletion cancelled")
 					return nil
 				}
@@ -187,6 +201,7 @@ Examples:
 	}
 	c.Flags().BoolVarP(&forceDelete, "yes", "y", false, "Skip confirmation prompt")
 	markPrompts(c, "yes", "dry-run")
+	addSettingsAdminAccessFlag(c)
 	stability.MarkStable(c)
 	return c
 }

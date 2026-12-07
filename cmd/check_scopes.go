@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"gopkg.in/yaml.v3"
 
 	"github.com/Dynatrace/dtctl/pkg/auth"
 	"github.com/Dynatrace/dtctl/pkg/client"
@@ -19,6 +18,7 @@ import (
 	"github.com/Dynatrace/dtctl/pkg/config"
 	"github.com/Dynatrace/dtctl/pkg/output"
 	resapi "github.com/Dynatrace/dtctl/pkg/resources/api"
+	"github.com/Dynatrace/dtctl/pkg/util/format"
 )
 
 // scope-check verdict statuses.
@@ -69,6 +69,9 @@ type silentExitError struct {
 	// codes; it is never printed to the user (the command already produced
 	// its output — the code is part of its contract, not an error).
 	reason string
+	// cause is the failure behind a non-zero code, when there is one. Agent
+	// mode reports it in the error envelope if the command printed none.
+	cause error
 }
 
 func (e *silentExitError) Error() string { return "" }
@@ -101,7 +104,16 @@ func installScopePreflight(cmd *cobra.Command) {
 	if orig == nil {
 		return
 	}
+	// isRefusal can't see through the wrapper, so mark a refusal first. The
+	// command profile checks it later.
+	if isRefusal(cmd) {
+		markRefusalOnly(cmd)
+	}
 	cmd.RunE = func(c *cobra.Command, args []string) error {
+		// Before the preflight, which may already call the server.
+		if err := rejectAgentStream(c); err != nil {
+			return err
+		}
 		skip, err := scopePreflight(c, args)
 		if err != nil {
 			return err
@@ -109,7 +121,7 @@ func installScopePreflight(cmd *cobra.Command) {
 		if skip {
 			return nil
 		}
-		return orig(c, args)
+		return adminAccessError(c, orig(c, args))
 	}
 }
 
@@ -142,7 +154,7 @@ func scopePreflight(c *cobra.Command, args []string) (skip bool, err error) {
 		if req == scopeRequirementKnown {
 			alternatives = alternativesForInvocation(c, verb, resource)
 		}
-		result := computeScopeVerdict(cmdContext(c), verb, resource, required, alternatives, req)
+		result := computeScopeVerdict(cmdContext(c), verb, shownResource(c, verb, resource), required, alternatives, req)
 		// In agent mode the verdict must use the same envelope contract as every
 		// other command: an insufficient verdict reuses the ScopeError path (so it
 		// renders as an `insufficient_scope` error envelope with exit 5, identical
@@ -152,7 +164,7 @@ func scopePreflight(c *cobra.Command, args []string) (skip bool, err error) {
 			if result.Status == scopeStatusInsufficient {
 				return false, &ScopeError{
 					Verb:         verb,
-					Resource:     resource,
+					Resource:     result.Resource,
 					Required:     result.RequiredScopes,
 					Granted:      result.GrantedScopes,
 					Missing:      result.MissingScopes,
@@ -199,7 +211,7 @@ func scopePreflight(c *cobra.Command, args []string) (skip bool, err error) {
 	}
 	return false, &ScopeError{
 		Verb:         verb,
-		Resource:     resource,
+		Resource:     shownResource(c, verb, resource),
 		Required:     required,
 		Granted:      granted,
 		Missing:      missing,
@@ -232,6 +244,29 @@ func verbResource(c *cobra.Command) (verb, resource string) {
 	return verb, resource
 }
 
+// shownResource is the resource a scope verdict or error names. For a leaf of
+// a resource group whose scopes are keyed by group
+// ("feature-management/project"), that is the group's canonical name and the
+// leaf (`feature-management projects`), whichever alias was typed: the bare
+// leaf would name a different command (`get projects` does not exist). Every
+// other command keeps the resource verbResource gives it, so existing
+// verdicts read as before.
+func shownResource(c *cobra.Command, verb, resource string) string {
+	if groupQualifiedLeaf(c, verb) {
+		return c.Parent().Name() + " " + resource
+	}
+	return resource
+}
+
+// groupQualifiedLeaf reports whether c is a leaf of a resource group under
+// verb whose scopes are keyed by group in the canonical table.
+func groupQualifiedLeaf(c *cobra.Command, verb string) bool {
+	if !c.HasParent() || !c.Parent().HasParent() || c.Parent().Name() == verb {
+		return false
+	}
+	return auth.HasResourceScopes(c.Parent().Name() + "/" + c.Name())
+}
+
 // scopeRequirement is what the catalog can say about a command's scopes.
 //
 // The two-way answer this replaced could not tell "needs no scope" apart from
@@ -253,22 +288,9 @@ const (
 	scopeRequirementInputDependent
 )
 
-// String names the requirement the way ParseResult.Scopes reports it.
-func (r scopeRequirement) String() string {
-	switch r {
-	case scopeRequirementKnown:
-		return "known"
-	case scopeRequirementPerCall:
-		return "per_call"
-	case scopeRequirementInputDependent:
-		return "input_dependent"
-	}
-	return "none"
-}
-
 // annotationScopes marks a command whose required scopes the catalog cannot
-// hold. Its only value is scopesInputDependent. Namespaced like pkg/stability's
-// keys.
+// hold. Its value is scopesInputDependent, scopesDQL or scopesAny
+// (scope_bounds.go). Namespaced like pkg/stability's keys.
 const (
 	annotationScopes     = "dtctl.io/scopes"
 	scopesInputDependent = "input-dependent"
@@ -278,7 +300,7 @@ const (
 // required scopes, so scope checks look the group up in the catalog rather than
 // each leaf. Opt-in per group: `exec profiling` is one, while other three-level
 // commands keep their own lookup.
-const annotationScopeGroup = "dtctl.io/scope-group"
+const annotationScopeGroup = commands.ScopeGroupAnnotation
 
 // markScopeGroup declares that cmd's subcommands take cmd's catalog scopes.
 func markScopeGroup(cmd *cobra.Command) {
@@ -346,6 +368,29 @@ var flagScopeRequirements = map[string]map[string][]string{
 	"share dashboard": {"environment=link": environmentShareWriteScopes},
 	"share notebook":  {"environment=link": environmentShareWriteScopes},
 
+	// The workflow commands' --admin-access sends adminAccess=true on every
+	// Automation API call, which the API refuses without
+	// automation:workflows:admin (#700). `apply` declares the flag too, but its
+	// scopes depend on the file, so the catalog has none to add it to.
+	"get workflows":                      {"admin-access": {auth.WorkflowAdminScope}},
+	"describe workflow":                  {"admin-access": {auth.WorkflowAdminScope}},
+	"edit workflow":                      {"admin-access": {auth.WorkflowAdminScope}},
+	"delete workflow":                    {"admin-access": {auth.WorkflowAdminScope}},
+	"history workflow":                   {"admin-access": {auth.WorkflowAdminScope}},
+	"restore workflow":                   {"admin-access": {auth.WorkflowAdminScope}},
+	"get workflow-executions":            {"admin-access": {auth.WorkflowAdminScope}},
+	"describe workflow-execution":        {"admin-access": {auth.WorkflowAdminScope}},
+	"logs workflow-execution":            {"admin-access": {auth.WorkflowAdminScope}},
+	"get workflow-execution-task-result": {"admin-access": {auth.WorkflowAdminScope}},
+
+	// The settings commands' --admin-access sends adminAccess=true on every
+	// Settings API objects call, which the API refuses without
+	// settings:objects:admin (#873).
+	"get settings":      {"admin-access": {auth.SettingsAdminScope}},
+	"describe settings": {"admin-access": {auth.SettingsAdminScope}},
+	"edit settings":     {"admin-access": {auth.SettingsAdminScope}},
+	"delete settings":   {"admin-access": {auth.SettingsAdminScope}},
+
 	// Activating a version touches extension *definitions*;
 	// --with-configurations additionally reads every monitoring configuration of
 	// the extension and writes each one back against the new version's schema.
@@ -388,6 +433,20 @@ func scopesForInvocation(c *cobra.Command, verb, resource string) ([]string, sco
 				required, req = s, scopeRequirementKnown
 			}
 		}
+	}
+	if req == scopeRequirementNone && groupQualifiedLeaf(c, verb) {
+		// A leaf of a resource group (`get fm projects`) is not a direct
+		// resource of its verb either; its scopes are keyed by group in the
+		// canonical table ("feature-management/project"), as the catalog's
+		// nested nodes read them.
+		if v, ok := scopeCatalog()[verb]; ok {
+			if s := auth.ScopesForCommand(verb, c.Parent().Name()+"/"+resource, auth.Access(v.Access)); len(s) > 0 {
+				required, req = s, scopeRequirementKnown
+			}
+		}
+	}
+	if req == scopeRequirementNone {
+		required, req = nestedScopesIn(c, verb)
 	}
 	extra := flagContributedScopes(c, verb, resource)
 	if len(extra) == 0 || req != scopeRequirementKnown {
@@ -494,13 +553,29 @@ func loginScopeAdvice(cfg *config.Config, missing []string) []string {
 		return []string{"re-create your token with: " + strings.Join(missing, ", ")}
 	}
 	level := cfg.GetEffectiveSafetyLevel()
+	// Login also requests the scopes of the development features this
+	// config opts into, so a scope of one is "requested" exactly when the
+	// feature is on.
+	requested := make(map[string]bool)
+	for _, s := range auth.LoginScopes(level, cfg.EnabledDevelopmentFeatures()) {
+		requested[s] = true
+	}
 	var notRequested []string
 	for _, s := range missing {
-		if !loginRequestsScope(level, s) {
+		if !requested[s] {
 			notRequested = append(notRequested, s)
 		}
 	}
 	if len(notRequested) == 0 {
+		// In a project directory the login requests less than the level's
+		// list: only what the token's global binding requests too.
+		if nc, err := cfg.CurrentContextObj(); err == nil {
+			_, leftOut, bound := projectLoginScopes(cfg, nc.TokenRef, missing)
+			if len(leftOut) > 0 {
+				return []string{fmt.Sprintf("OAuth login: in this project directory 'dtctl auth login' does not request %s, because the global binding of token %q (%s) does not. Logging in again here does not add it",
+					strings.Join(leftOut, ", "), nc.TokenRef, bound)}
+			}
+		}
 		return []string{fmt.Sprintf("OAuth login: 'dtctl auth login' requests %s at the %s safety level. A session from an older dtctl does not carry it — run 'dtctl auth login' again to pick it up",
 			strings.Join(missing, ", "), level)}
 	}
@@ -577,6 +652,32 @@ func attachedDevelopmentVerb(root *cobra.Command, verb string) bool {
 		}
 	}
 	return false
+}
+
+// nestedScopesIn looks c up in the catalog by its whole path below the verb,
+// for a command nested below a resource (exec copilot nl2dql), which the
+// verb's resources do not list. It reports the scopes of c's own node only:
+// an ancestor's entry is not c's requirement.
+func nestedScopesIn(c *cobra.Command, verb string) ([]string, scopeRequirement) {
+	if isRefusal(c) {
+		// A group that only asks for a subcommand (create aws) calls no API.
+		return nil, scopeRequirementNone
+	}
+	var path []string
+	for n := c; n.HasParent() && n.Parent().HasParent(); n = n.Parent() {
+		path = append([]string{n.Name()}, path...)
+	}
+	node, ok := scopeCatalog()[verb]
+	for _, name := range path {
+		if !ok {
+			return nil, scopeRequirementNone
+		}
+		node, ok = node.Subcommands[name]
+	}
+	if ok && len(path) > 0 && len(node.RequiredScopes) > 0 {
+		return node.RequiredScopes, scopeRequirementKnown
+	}
+	return nil, scopeRequirementNone
 }
 
 // resolvePerCallScopes resolves the scopes this specific invocation needs, for a
@@ -717,9 +818,7 @@ func printScopeVerdictAgent(ctx context.Context, r ScopeCheckResult) {
 		Result:  r,
 		Context: &output.ResponseContext{Verb: r.Verb, Resource: r.Resource},
 	}
-	enc := json.NewEncoder(currentStdout(ctx))
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(resp)
+	_ = output.EncodeEnvelope(currentStdout(ctx), resp)
 }
 
 // printScopeVerdict writes the verdict in the active output format (non-agent).
@@ -730,10 +829,7 @@ func printScopeVerdict(ctx context.Context, r ScopeCheckResult) {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(r)
 	case "yaml", "yml":
-		enc := yaml.NewEncoder(currentStdout(ctx))
-		enc.SetIndent(2)
-		_ = enc.Encode(r)
-		_ = enc.Close()
+		_ = format.EncodeJSONShapedYAML(currentStdout(ctx), r)
 	default:
 		printScopeVerdictHuman(ctx, r)
 	}

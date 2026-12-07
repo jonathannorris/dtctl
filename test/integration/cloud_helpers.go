@@ -4,16 +4,16 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/Dynatrace/dtctl/pkg/apply"
 	"github.com/Dynatrace/dtctl/pkg/client"
+	"github.com/Dynatrace/dtctl/pkg/output"
 	"github.com/Dynatrace/dtctl/pkg/resources/awsconnection"
 	"github.com/Dynatrace/dtctl/pkg/resources/awsmonitoringconfig"
 	"github.com/Dynatrace/dtctl/pkg/resources/azureconnection"
@@ -388,50 +388,20 @@ func lookupPath(node any, segments []string) bool {
 }
 
 // yamlThenBackToJSON mirrors `dtctl get <cloud> monitoring -o yaml` piped into
-// `dtctl apply -f -`: the printer yaml-encodes the typed struct (yaml.v3 by
-// reflection, so keys arrive all-lowercase and json tags are ignored) and
-// apply runs the result through format.ValidateAndConvert before unmarshalling
-// it again.
+// `dtctl apply -f -`: the YAML printer encodes the typed struct through its
+// JSON shape, and apply runs the result through format.ValidateAndConvert
+// before unmarshalling it again.
 func yamlThenBackToJSON(v any) ([]byte, error) {
-	encoded, err := yaml.Marshal(v)
-	if err != nil {
+	var buf bytes.Buffer
+	if err := output.NewPrinterWithWriter("yaml", &buf).Print(v); err != nil {
 		return nil, fmt.Errorf("yaml encode: %w", err)
 	}
+	encoded := buf.Bytes()
 	converted, err := format.ValidateAndConvert(encoded)
 	if err != nil {
 		return nil, fmt.Errorf("apply could not read back the yaml dtctl printed: %w\n%s", err, encoded)
 	}
 	return converted, nil
-}
-
-// environmentRefusesCloudWrite reports whether err is the extension/tenant
-// mismatch that makes hyperscaler monitoring-config writes impossible on an
-// environment, rather than a dtctl defect.
-//
-// The da-* extension schemas advertise the central-enrichment properties (and
-// their ownership validator) before every environment has the validator
-// installed, so the tenant rejects any create or update against such a
-// version — including a byte-identical no-op PUT. Creates also need a
-// credential the cloud provider itself accepts: an AWS role ARN is validated
-// by a real sts:AssumeRole, so a synthetic connection cannot back a
-// configuration.
-func environmentRefusesCloudWrite(err error) (string, bool) {
-	if err == nil {
-		return "", false
-	}
-	msg := err.Error()
-	for _, marker := range []string{
-		"CENTRAL-ENRICHMENT-ACTIVATION-OWNERSHIP-VALIDATOR",
-		"Invalid account ID provided",
-		"Account ID must be unique",
-		"Unsupported connection",
-		"can not be assumed with externalId",
-	} {
-		if strings.Contains(msg, marker) {
-			return marker, true
-		}
-	}
-	return "", false
 }
 
 // skipUnlessCloudExtension skips the test when the data-acquisition extension

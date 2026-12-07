@@ -37,8 +37,8 @@ Supported resources:
   functions (fn, func)    intents                    edgeconnect (ec)
   users                   groups                     lookup-tables (lu)
   trash                   azure connection           azure monitoring
-  extensions (ext)        extension-configs (extcfg) hub-extensions
-  analyzers (az)          api                        environment
+  extensions (ext)        extension-configs (extcfg) hub-extension
+  analyzers               api                        environment
   license`,
 		Example: `  # Describe a workflow to see its trigger and task details
   dtctl describe workflow my-workflow
@@ -134,10 +134,10 @@ var describeAzureConnectionCmd = newDescribeAzureConnectionCmd()
 
 func newDescribeAzureConnectionCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:     "connection <id>",
+		Use:     "connection <id-or-name>",
 		Aliases: []string{"connections", "azconn"},
 		Short:   "Show details of an Azure connection (credential)",
-		Args:    cobra.ExactArgs(1),
+		Args:    exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
@@ -145,13 +145,13 @@ func newDescribeAzureConnectionCmd() *cobra.Command {
 			}
 
 			h := azureconnection.NewHandler(c)
-			item, err := h.Get(args[0])
+			item, err := resolveAzureConnection(args[0], h)
 			if err != nil {
 				return err
 			}
 
 			// For table output, show detailed human-readable information
-			if outputFormat(cmdContext(cmd)) == "table" {
+			if humanView(cmdContext(cmd)) {
 				const w = 6
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "ID:", w, "%s", item.ObjectID)
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "Name:", w, "%s", item.Value.Name)
@@ -189,7 +189,7 @@ func newDescribeAzureMonitoringConfigCmd() *cobra.Command {
 		Use:     "monitoring <id-or-name>",
 		Aliases: []string{"monitoring-config", "monitoring-configs", "azmon"},
 		Short:   "Show details of an Azure monitoring configuration",
-		Args:    cobra.ExactArgs(1),
+		Args:    exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 
@@ -213,7 +213,7 @@ func newDescribeAzureMonitoringConfigCmd() *cobra.Command {
 			}
 
 			// For table output, show detailed human-readable information
-			if outputFormat(cmdContext(cmd)) == "table" {
+			if humanView(cmdContext(cmd)) {
 				const w = 13
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "ID:", w, "%s", item.ObjectID)
 				output.FprintDescribeKV(currentStdout(cmdContext(cmd)), "Description:", w, "%s", item.Value.Description)
@@ -245,6 +245,7 @@ func newDescribeAzureMonitoringConfigCmd() *cobra.Command {
 		},
 	}
 	stability.MarkStable(c)
+	markRunsDQL(c)
 	return c
 }
 

@@ -69,6 +69,7 @@ type RunOptions struct {
 	// it. A refusal is a HeaderRefusedError (agent-mode code "header_refused"),
 	// returned before any request is sent and before --dry-run prints one. nil
 	// applies only the CLI's own refusals (Authorization, Proxy-Authorization).
+	// It does not apply to Session.Headers; use ValidateSessionHeaders for those.
 	HeaderPolicy func(name string) string
 
 	// Context carries the request's context into the Cobra command tree so
@@ -204,6 +205,21 @@ func Run(argv []string, opts RunOptions) (code int) {
 
 		runBlocked = opts.BlockedCommands
 		defer func() { runBlocked = nil }()
+
+		// The singleton tree parses root flags into gFlags, and initConfig
+		// writes auto-detected agent and plain mode there too. Put back what
+		// the caller had, so an in-process caller (the serialized engine path,
+		// tests) does not inherit --agent from the previous invocation (#867).
+		// The Changed bits go back too: a value restored under a bit the run
+		// set would read as an explicit flag the caller never passed (say
+		// outputFormatChanged with the default format).
+		prevFlags := gFlags
+		prevChanged := map[*pflag.Flag]bool{}
+		rootCmd.PersistentFlags().VisitAll(func(f *pflag.Flag) { prevChanged[f] = f.Changed })
+		defer func() {
+			gFlags = prevFlags
+			rootCmd.PersistentFlags().VisitAll(func(f *pflag.Flag) { f.Changed = prevChanged[f] })
+		}()
 	}
 
 	cleanup, err := applyRunEnvironment(ctx, opts)
@@ -230,6 +246,12 @@ func Run(argv []string, opts RunOptions) (code int) {
 		// FORCE_COLOR set does not colour a tenant's response. A serialized run
 		// resets the cache for itself (restorePristineTree).
 		output.PinColorOff()
+
+		// The invocation's own record of what reached its stdout, which
+		// ensureAgentEnvelope reads: concurrent requests may share a writer,
+		// or hand in one that cannot key a map, so the record cannot live on
+		// the writer.
+		inv.stdout = output.NewStdoutRecorder(currentStdout(ctx))
 
 		// In a process serving many tenants, one command's panic must fail
 		// that request, not every request in flight. Registered after the
@@ -272,14 +294,15 @@ func reportOptionsError(ctx context.Context, opts RunOptions, err error) {
 
 // pristineCommandState is the subset of cobra.Command that dtctl mutates
 // between construction and execution. The surface stages overwrite RunE/Run/
-// Args/Hidden/DisableFlagParsing, ValidArgs/ValidArgsFunction and Annotations
-// to mask commands, installScopePreflight wraps RunE,
+// Use/Args/Hidden/DisableFlagParsing, ValidArgs/ValidArgsFunction and
+// Annotations to mask commands, installScopePreflight wraps RunE,
 // applyStabilityFloor hides below-floor flags, and applyStabilityBadges
 // rewrites Short/Long and flag usage strings; restoring these fields returns a
 // command to its as-registered state.
 type pristineCommandState struct {
 	runE               func(*cobra.Command, []string) error
 	run                func(*cobra.Command, []string)
+	use                string
 	args               cobra.PositionalArgs
 	hidden             bool
 	disableFlagParsing bool
@@ -316,6 +339,7 @@ func capturePristineState(c *cobra.Command) pristineCommandState {
 	return pristineCommandState{
 		runE:               c.RunE,
 		run:                c.Run,
+		use:                c.Use,
 		args:               c.Args,
 		hidden:             c.Hidden,
 		disableFlagParsing: c.DisableFlagParsing,
@@ -364,6 +388,7 @@ func restorePristineTree(ctx context.Context) {
 		}
 		c.RunE = state.runE
 		c.Run = state.run
+		c.Use = state.use
 		c.Args = state.args
 		c.Hidden = state.hidden
 		c.DisableFlagParsing = state.disableFlagParsing

@@ -13,7 +13,6 @@ import (
 	"github.com/Dynatrace/dtctl/pkg/config"
 	"github.com/Dynatrace/dtctl/pkg/exec"
 	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/stability"
 	"github.com/Dynatrace/dtctl/pkg/usage"
 )
@@ -111,13 +110,14 @@ scripts and agents consume.`,
 
   # Clear the tally for the current context
   dtctl usage reset`,
-		Args: cobra.NoArgs,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUsage(cmdContext(cmd), allContexts, time.Now())
 		},
 	}
 	c.Flags().BoolVar(&allContexts, "all-contexts", false, "show every context with recorded usage, not just the current one")
 	stability.Mark(c, stability.Experimental, "0.43.0")
+	markLocal(c)
 	return c
 }
 
@@ -146,7 +146,7 @@ configured; to stop recording, run:
 
   # Delete the whole usage file, without prompting
   dtctl usage reset --all-contexts --yes`,
-		Args: cobra.NoArgs,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUsageReset(cmdContext(cmd), allContexts, yes)
 		},
@@ -164,7 +164,7 @@ func runUsage(ctx context.Context, allContexts bool, now time.Time) error {
 		return err
 	}
 	if !allContexts && cfg.CurrentContext == "" {
-		return fmt.Errorf("no current context; select one with 'dtctl ctx <name>' or pass --all-contexts")
+		return fmt.Errorf("%w; select one with 'dtctl ctx <name>' or pass --all-contexts", config.ErrNoCurrentContext)
 	}
 
 	var warnings, suggestions []string
@@ -270,7 +270,7 @@ func runUsageReset(ctx context.Context, allContexts, yes bool) error {
 			return err
 		}
 		if cfg.CurrentContext == "" {
-			return fmt.Errorf("no current context; select one with 'dtctl ctx <name>' or pass --all-contexts")
+			return fmt.Errorf("%w; select one with 'dtctl ctx <name>' or pass --all-contexts", config.ErrNoCurrentContext)
 		}
 		target = cfg.CurrentContext
 	}
@@ -280,7 +280,7 @@ func runUsageReset(ctx context.Context, allContexts, yes bool) error {
 		what = "the local usage tally of every context"
 	}
 	if !yes && !plainMode(ctx) {
-		if !prompt.ConfirmWith(currentStdin(ctx), currentStdout(ctx), "Clear "+what+"?") {
+		if !confirm(ctx, "Clear "+what+"?") {
 			output.FprintInfo(currentStderr(ctx), "Reset cancelled")
 			return nil
 		}

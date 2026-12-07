@@ -97,3 +97,30 @@ func WalkCompleteCommandTree(fn func(c *cobra.Command)) {
 		return struct{}{}
 	})
 }
+
+// FlagNames returns "command path --flag" for every flag declared anywhere in
+// the complete command tree, hidden commands and flags included. Exported for
+// the flag-name guard in test/stability, which sees `dtctl serve` too.
+func FlagNames() []string {
+	var out []string
+	WalkCompleteCommandTree(func(c *cobra.Command) {
+		add := func(f *pflag.Flag) { out = append(out, c.CommandPath()+" --"+f.Name) }
+		c.Flags().VisitAll(add)
+		c.PersistentFlags().VisitAll(add)
+	})
+	return out
+}
+
+// CommandNames returns every command in the complete command tree, hidden
+// ones included, as its path relative to the root mapped to its aliases.
+// Exported for the alias guard in test/stability, which sees `dtctl serve` too.
+func CommandNames() map[string][]string {
+	out := map[string][]string{}
+	WalkCompleteCommandTree(func(c *cobra.Command) {
+		if !c.HasParent() {
+			return
+		}
+		out[stability.Path(c, c.Root())] = append([]string{}, c.Aliases...)
+	})
+	return out
+}

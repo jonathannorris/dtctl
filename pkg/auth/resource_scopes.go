@@ -105,9 +105,9 @@ var platformManagementRead = AccessScopes{
 // mapping is non-obvious.
 var ResourceScopes = map[string]AccessScopes{
 	// Automation
-	"workflow":           {Read: []string{"automation:workflows:read"}, Write: []string{"automation:workflows:write"}, Run: []string{"automation:workflows:run"}},
-	"workflow-execution": {Read: []string{"automation:workflows:read"}},
-	"wfe-task-result":    {Read: []string{"automation:workflows:read"}},
+	"workflow":                       {Read: []string{"automation:workflows:read"}, Write: []string{"automation:workflows:write"}, Run: []string{"automation:workflows:run"}},
+	"workflow-execution":             {Read: []string{"automation:workflows:read"}},
+	"workflow-execution-task-result": {Read: []string{"automation:workflows:read"}},
 	// Delete requires write (the DELETE endpoint) plus read (the pre-delete GET
 	// for ownership resolution). No separate delete scope exists in the API.
 	"scheduling-rule": {Read: []string{"automation:rules:read"}, Write: []string{"automation:rules:write"}, Delete: []string{"automation:rules:write", "automation:rules:read"}},
@@ -169,6 +169,9 @@ var ResourceScopes = map[string]AccessScopes{
 	// runtime SDK metadata from the function executor
 	// (/platform/app-engine/function-executor/v1/sdk-versions).
 	"sdk-version": {Read: []string{"app-engine:apps:run"}},
+	// TypeScript declarations of a runtime SDK package
+	// (/platform/app-engine/function-executor/v1/runtime-type-definitions).
+	"runtime-type-definition": {Read: []string{"app-engine:functions:run"}},
 
 	// Code-level profiling: the `exec profiling` namespace (hotspots, memory).
 	// storage:entities:read resolves the process entity; storage:profiles:read
@@ -180,6 +183,12 @@ var ResourceScopes = map[string]AccessScopes{
 	"copilot":  {Run: []string{"davis-copilot:conversations:execute"}},
 	// lists Davis CoPilot skills (/platform/davis/copilot/v1/skills)
 	"copilot-skill": {Read: []string{"davis-copilot:conversations:execute"}},
+	// The CoPilot skills under exec copilot. Each operation declares a scope
+	// of its own (nl2dql:generate, dql2nl:explain, document-search:execute),
+	// not the conversation scope of their parent.
+	"nl2dql":          {Run: []string{"davis-copilot:nl2dql:execute"}},
+	"dql2nl":          {Run: []string{"davis-copilot:dql2nl:execute"}},
+	"document-search": {Run: []string{"davis-copilot:document-search:execute"}},
 
 	// Notifications (/platform/notification/v2/...)
 	"notification": {Read: []string{"notification:notifications:read"}, Write: []string{"notification:notifications:write"}},
@@ -188,9 +197,12 @@ var ResourceScopes = map[string]AccessScopes{
 	"user":  {Read: []string{"iam:users:read"}},
 	"group": {Read: []string{"iam:groups:read"}},
 
-	// Live Debugger (single scope covers all operations including snapshot queries)
+	// Live Debugger. One scope covers the breakpoint operations. Reading
+	// snapshots needs it too (get snapshots resolves the breakpoint through the
+	// Live Debugger workspace) plus the Grail scope of the application.snapshots
+	// table it queries.
 	"breakpoint": {Read: []string{"dev-obs:breakpoints:set"}, Write: []string{"dev-obs:breakpoints:set"}, Delete: []string{"dev-obs:breakpoints:set"}},
-	"snapshot":   {Read: []string{"dev-obs:breakpoints:set"}},
+	"snapshot":   {Read: []string{"dev-obs:breakpoints:set", "storage:application.snapshots:read"}},
 
 	// Hub catalog (/platform/hub/v1/catalog/...). dtctl's login requests
 	// hub:catalog:read for this surface (docs/TOKEN_SCOPES.md also lists
@@ -244,7 +256,37 @@ var ResourceScopes = map[string]AccessScopes{
 	"environment":      platformManagementRead,
 	"license":          platformManagementRead,
 	"license-settings": platformManagementRead,
+
+	// Feature Management (/platform/feature-management/v0.1). Development
+	// tier: these entries feed the catalog and --check-scopes, but login asks
+	// for them only when the feature is opted into (developmentResources).
+	// Keys are group-qualified by the group's canonical name
+	// ("feature-management/project", the same as the objects' kind), since
+	// the leaf names are generic enough to collide with other resources.
+	"feature-management/project":       {Read: []string{"feature-management:projects:read"}},
+	"feature-management/release-stage": {Read: []string{"feature-management:release-stages:read"}},
+	"feature-management/feature":       {Read: []string{"feature-management:features:read"}},
+	// A targeting rule is part of its stage's targeting, so the rule noun
+	// shares the targeting's scopes.
+	"feature-management/feature-targeting":      fmTargetingScopes,
+	"feature-management/feature-targeting-rule": fmTargetingScopes,
+	"feature-management/context-attribute":      {Read: []string{"feature-management:context-attributes:read"}},
+	// Without --stage, get lists every stage's keys, which reads the stages.
+	"feature-management/sdk-key": {Read: []string{
+		"feature-management:sdk-keys:read",
+		"feature-management:release-stages:read",
+	}},
+	// The caller's own overrides: the API requires all three read scopes.
+	"feature-management/override": {Read: []string{
+		"feature-management:projects:read",
+		"feature-management:features:read",
+		"feature-management:release-stages:read",
+	}},
 }
+
+// fmTargetingScopes are the scopes of a feature's per-stage targeting, which
+// its rules share.
+var fmTargetingScopes = AccessScopes{Read: []string{"feature-management:release-stage-targetings:read"}}
 
 // sharing reads the document's metadata for the ownership check, then works
 // on its direct shares (/platform/document/v1/direct-shares), whose
@@ -334,6 +376,40 @@ var QueryScopes = []string{
 	"storage:security.events:read",
 }
 
+// QueryScopePattern matches every Grail read scope (storage:<table>:read,
+// storage:buckets:read, ...), "*" standing for any text. A DQL statement can
+// read any table, so it is the most a command that runs DQL can use. Every
+// entry of QueryScopes and grailExtendedReadScopes matches it.
+const QueryScopePattern = "storage:*:read"
+
+// CurrentUserScope is the scope of /platform/metadata/v1/user, which dtctl
+// calls to find the current user (client.CurrentUserID): for an ownership
+// check, or to filter by owner (--mine). A platform token cannot be decoded
+// instead, so without this scope the user stays unknown.
+const CurrentUserScope = "app-engine:apps:run"
+
+// ScopeMatches reports whether scope matches pattern, where "*" matches any
+// text, including none, and every other character matches itself. It is the
+// rule engine.Parsed.MaximumScopes is read with.
+func ScopeMatches(pattern, scope string) bool {
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return pattern == scope
+	}
+	if !strings.HasPrefix(scope, parts[0]) {
+		return false
+	}
+	rest := scope[len(parts[0]):]
+	for _, part := range parts[1 : len(parts)-1] {
+		i := strings.Index(rest, part)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(part):]
+	}
+	return strings.HasSuffix(rest, parts[len(parts)-1])
+}
+
 // singularize returns a basic singular form by stripping a trailing "s".
 // Mirrors pkg/commands.singularize; kept here to avoid an import cycle.
 func singularize(name string) string {
@@ -402,6 +478,25 @@ func IsLocalResource(name string) bool {
 // no. readonly and readwrite-mine leave it out on purpose — acting as the owner
 // of other people's documents is exactly what those levels exist to rule out.
 const DocumentAdminScope = "document:documents:admin"
+
+// WorkflowAdminScope is the Automation API's counterpart of DocumentAdminScope:
+// the workflow commands' --admin-access sends adminAccess=true, which reaches
+// every workflow and execution in the environment rather than only the
+// caller's own, and the API refuses it with 403 "Only admins can request admin
+// access." unless the token carries this scope *and* the tenant's IAM policy
+// grants the permission of the same name. Login requests it at the same levels
+// as DocumentAdminScope, for the same reasons.
+const WorkflowAdminScope = "automation:workflows:admin"
+
+// SettingsAdminScope is the Settings API's counterpart of DocumentAdminScope:
+// the settings commands' --admin-access sends adminAccess=true, which makes the
+// API act as if the caller owned every settings object, so a schema with
+// owner-based access control (OpenPipeline pipelines, for one) lists and
+// changes other users' objects too. The API refuses it with 403 "Missing
+// permission settings:objects:admin" unless the token carries this scope *and*
+// the tenant's IAM policy grants the permission of the same name. Login
+// requests it at the same levels as DocumentAdminScope, for the same reasons.
+const SettingsAdminScope = "settings:objects:admin"
 
 // DashboardMigrationScope lets a request convert a classic dashboard into 3rd
 // gen dashboard content. No built-in command uses it yet; requesting it at login
@@ -528,7 +623,7 @@ func (s *scopeSet) addMineWrites() {
 // readwrite-mine: document admin access, Grail record writes, CoPilot
 // generation, and app/EdgeConnect lifecycle.
 func (s *scopeSet) addAllExtras() {
-	s.add(DocumentAdminScope)
+	s.add(DocumentAdminScope, WorkflowAdminScope, SettingsAdminScope)
 	s.add("storage:logs:write", "storage:events:write", "storage:metrics:write", "storage:buckets:write")
 	s.add("davis-copilot:nl2dql:execute", "davis-copilot:dql2nl:execute", "davis-copilot:document-search:execute")
 	s.addResource("app", AccessWrite, AccessDelete)
@@ -575,7 +670,7 @@ func (s *scopeSet) addUnrestricted() {
 	s.add(shareScopes...)
 	s.add("document:direct-shares:delete")
 	s.addResource("environment-share", AccessClaim)
-	s.add(DocumentAdminScope)
+	s.add(DocumentAdminScope, WorkflowAdminScope, SettingsAdminScope)
 	s.add("document:trash.documents:restore", "document:trash.documents:delete")
 	s.addResource("workflow", AccessWrite, AccessRun)
 	s.addResource("scheduling-rule", AccessWrite)

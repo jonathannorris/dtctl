@@ -17,7 +17,7 @@ var execPreviewProcessorCmd = newExecPreviewProcessorCmd()
 func newExecPreviewProcessorCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "preview-processor",
-		Args:  cobra.NoArgs,
+		Args:  noArgs,
 		Short: "Preview an OpenPipeline processor definition against sample records",
 		Long: `Preview an OpenPipeline processor definition against sample records.
 
@@ -86,6 +86,7 @@ Examples:
 	c.Flags().StringP("file", "f", "", `read the processor definition body from a file ("-" for stdin); required`)
 	markFileFlag(c, "file", fileValuePath)
 	c.Flags().String("config-id", "", `configuration scope, e.g. "logs"`)
+	markSafetyOperation(c, safety.OperationRead)
 	stability.MarkStable(c)
 	markFlagRequiredNonEmpty(c, "file")
 	return c

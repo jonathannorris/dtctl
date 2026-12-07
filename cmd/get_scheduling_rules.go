@@ -6,7 +6,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/resources/schedulingrule"
 	"github.com/Dynatrace/dtctl/pkg/safety"
 	"github.com/Dynatrace/dtctl/pkg/stability"
@@ -32,7 +31,11 @@ Examples:
   # Output as JSON
   dtctl get scheduling-rules -o json
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "limit"); err != nil {
+				return err
+			}
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
 				return err
@@ -126,7 +129,7 @@ Examples:
   # Delete without confirmation
   dtctl delete scheduling-rule a1b2c3d4-e5f6-7890-abcd-ef1234567890 -y
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 
@@ -157,7 +160,7 @@ Examples:
 
 			// Confirm deletion unless --yes or --plain.
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
-				if !prompt.ConfirmDeletionWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), "scheduling-rule", rule.Title, id) {
+				if !confirmDeletion(cmdContext(cmd), "scheduling-rule", rule.Title, id) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Deletion cancelled")
 					return nil
 				}
@@ -207,6 +210,7 @@ Examples:
 	c.Flags().BoolVarP(&forceDelete, "yes", "y", false, "Skip confirmation prompt")
 	markPrompts(c, "yes")
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 

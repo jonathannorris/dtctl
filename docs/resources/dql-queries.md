@@ -161,6 +161,11 @@ dtctl query "fetch logs | filter environment == '{{ .env }}' | limit {{ .n }}" \
   --set env=production --set n=50
 ```
 
+A template variable needs a value or a default (`{{ .n | default 50 }}`), and
+every `--set` must be used by the template. A variable with neither, and a
+`--set` that names no variable in the template (usually a typo), are errors
+that name the variable.
+
 Large dataset downloads:
 
 ```bash
@@ -231,7 +236,9 @@ dtctl wait query 'fetch logs | filter status == "ERROR"' --for=any --timeout 2m
 dtctl wait query "..." --for=count=1 -o json > result.json
 ```
 
-Exit codes for `wait query`: `0` condition met, `1` timeout, `2` max attempts exceeded, `3` query execution error, `4` invalid condition syntax, `5` invalid arguments.
+Exit codes for `wait query`: `0` condition met, `1` timeout (also when it ends during `--initial-delay`), `2` max attempts exceeded, `3` query execution error, `4` invalid condition syntax, `5` invalid arguments.
+
+A result that a limit cut short (scan limit, result limit, fetch timeout, consumption limit) counts only part of the matching records: it can satisfy `any`, `count-gte` and `count-gt`, but never `none`, `count`, `count-lte` or `count-lt`. Such an attempt is retried, and a failed wait says the last result was partial.
 
 Verifying query syntax without executing (useful in CI/CD and pre-commit hooks):
 

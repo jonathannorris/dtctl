@@ -6,7 +6,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Dynatrace/dtctl/pkg/output"
-	"github.com/Dynatrace/dtctl/pkg/prompt"
 	"github.com/Dynatrace/dtctl/pkg/resources/notification"
 	"github.com/Dynatrace/dtctl/pkg/safety"
 	"github.com/Dynatrace/dtctl/pkg/stability"
@@ -35,7 +34,11 @@ Examples:
   # Output as JSON
   dtctl get notifications -o json
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "type", "limit"); err != nil {
+				return err
+			}
 			notifType, _ := cmd.Flags().GetString("type")
 
 			_, c, printer, err := setup(cmdContext(cmd))
@@ -86,7 +89,7 @@ Examples:
   dtctl delete notification <notification-id> -y
 `,
 		Aliases: []string{"notif"},
-		Args:    cobra.ExactArgs(1),
+		Args:    exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			notifID := args[0]
 
@@ -116,7 +119,7 @@ Examples:
 
 			// Confirm deletion unless --force or --plain
 			if !forceDelete && !plainMode(cmdContext(cmd)) {
-				if !prompt.ConfirmDeletionWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), "notification", n.NotificationType, notifID) {
+				if !confirmDeletion(cmdContext(cmd), "notification", n.NotificationType, notifID) {
 					fmt.Fprintln(currentStdout(cmdContext(cmd)), "Deletion cancelled")
 					return nil
 				}
@@ -133,6 +136,7 @@ Examples:
 	c.Flags().BoolVarP(&forceDelete, "yes", "y", false, "Skip confirmation prompt")
 	markPrompts(c, "yes", "dry-run")
 	stability.MarkStable(c)
+	markResolvesUser(c)
 	return c
 }
 

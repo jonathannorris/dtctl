@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -18,18 +19,18 @@ import (
 // runtime overrides like --context. This is used for configuration management commands.
 func loadConfigRaw(ctx context.Context) (*config.Config, error) {
 	if cfgFile(ctx) != "" {
-		return config.LoadFrom(cfgFile(ctx))
+		return configFile(config.LoadFrom(cfgFile(ctx)))
 	}
-	return config.Load()
+	return configFile(config.Load())
 }
 
 // loadRawConfig loads the configuration without expanding environment variables,
 // mirroring the path selection logic of LoadConfig/saveConfig.
 func loadRawConfig(ctx context.Context) (*config.Config, error) {
 	if cfgFile(ctx) != "" {
-		return config.LoadFromWithoutExpansion(cfgFile(ctx))
+		return configFile(config.LoadFromWithoutExpansion(cfgFile(ctx)))
 	}
-	return config.LoadWithoutExpansion()
+	return configFile(config.LoadWithoutExpansion())
 }
 
 // saveConfig saves configuration respecting the --config flag, DTCTL_CONFIG, and
@@ -39,20 +40,88 @@ func loadRawConfig(ctx context.Context) (*config.Config, error) {
 // DTCTL_CONFIG would be written to a different file (global or a local
 // .dtctl.yaml), silently clobbering it.
 func saveConfig(ctx context.Context, cfg *config.Config) error {
+	return keyringCleanupAsWarning(ctx, saveConfigTo(ctx, cfg))
+}
+
+// keyringCleanupAsWarning turns a *config.KeyringCleanupError into a warning:
+// the file was written, only a stale keyring entry could not be removed.
+func keyringCleanupAsWarning(ctx context.Context, err error) error {
+	var warn *config.KeyringCleanupError
+	if errors.As(err, &warn) {
+		output.FprintWarning(currentStderr(ctx), "%v", warn)
+		return nil
+	}
+	return err
+}
+
+func saveConfigTo(ctx context.Context, cfg *config.Config) error {
+	return configFileErr(cfg.SaveTo(configWritePath(ctx)))
+}
+
+// configWritePath is the file saveConfig writes: --config, else DTCTL_CONFIG,
+// else a discovered .dtctl.yaml, else the global config.
+func configWritePath(ctx context.Context) string {
 	if cfgFile(ctx) != "" {
-		return cfg.SaveTo(cfgFile(ctx))
+		return cfgFile(ctx)
 	}
 	// An explicit config named in the environment is trusted like --config and
 	// short-circuits local discovery, so writes must target it too.
 	if envPath := getenv(ctx, config.EnvConfig); envPath != "" {
-		return cfg.SaveTo(envPath)
+		return envPath
 	}
 	// If a local config exists, save to it
 	if local := config.FindLocalConfig(); local != "" {
-		return cfg.SaveTo(local)
+		return local
 	}
 	// Fall back to default global location
-	return cfg.Save()
+	return config.DefaultConfigPath()
+}
+
+// newConfigIfMissing is the error handling for a load whose result a command
+// is about to modify and save. Only a missing file starts a new config; any
+// other load error (unreadable file, YAML syntax error, a schema version from
+// a newer dtctl) is returned, because saving would replace every context and
+// setting in a file that is there but could not be read.
+func newConfigIfMissing(cfg *config.Config, err error) (*config.Config, error) {
+	if err == nil {
+		return cfg, nil
+	}
+	if errors.Is(err, config.ErrConfigNotFound) {
+		return config.NewConfig(), nil
+	}
+	return nil, fmt.Errorf("failed to load config: %w", err)
+}
+
+// updateConfigFile reads the file at path again, without expanding ${VAR}
+// references, applies mutate to it and saves it back to the same path. A
+// command that waits between its load and its save (a browser login) uses it
+// so that changes made to the file in the meantime survive and the write lands
+// in the file the command started from, even if discovery would now pick
+// another one.
+//
+// existed says the file was there when the command read it. Such a file that
+// is gone by now was removed on purpose (a project .dtctl.yaml taken out of the
+// working tree), so it is not created again with only this command's changes.
+//
+// The file is read as a trusted one even when it is an auto-discovered
+// .dtctl.yaml: it is not marked local. That is safe because nothing on this
+// path reads a local-only rule: SaveTo writes the values as they were read, and
+// mutate gets the raw values plus whatever the caller learned at its first
+// load (applyLoginToConfig takes local from there). A mutate that needs the
+// local rules (token resolution, the safety ceiling) must use that first load.
+func updateConfigFile(ctx context.Context, path string, existed bool, mutate func(*config.Config) error) error {
+	loaded, err := configFile(config.LoadFromWithoutExpansion(path))
+	if existed && errors.Is(err, config.ErrConfigNotFound) {
+		return fmt.Errorf("%s was removed while the command ran; not creating it again: %w", path, err)
+	}
+	cfg, err := newConfigIfMissing(loaded, err)
+	if err != nil {
+		return err
+	}
+	if err := mutate(cfg); err != nil {
+		return err
+	}
+	return keyringCleanupAsWarning(ctx, configFileErr(cfg.SaveTo(path)))
 }
 
 // loadConfigForWrite loads the file a config-management command should modify.
@@ -63,7 +132,7 @@ func saveConfig(ctx context.Context, cfg *config.Config) error {
 // survives the round-trip too.
 func loadConfigForWrite(ctx context.Context, global bool) (*config.Config, error) {
 	if global {
-		return config.LoadFromWithoutExpansion(config.DefaultConfigPath())
+		return configFile(config.LoadFromWithoutExpansion(config.DefaultConfigPath()))
 	}
 	return loadConfigRaw(ctx)
 }
@@ -72,7 +141,7 @@ func loadConfigForWrite(ctx context.Context, global bool) (*config.Config, error
 // round-trips a single file.
 func saveConfigForWrite(ctx context.Context, cfg *config.Config, global bool) error {
 	if global {
-		return cfg.Save()
+		return keyringCleanupAsWarning(ctx, configFileErr(cfg.Save()))
 	}
 	return saveConfig(ctx, cfg)
 }
@@ -90,8 +159,15 @@ func warnLocalWriteTarget(ctx context.Context, what string) {
 	if local == "" {
 		return
 	}
-	output.FprintWarning(currentStderr(ctx), "%s written to the local config %s, not your global config", what, local)
-	output.FprintHint(currentStderr(ctx), "A local .dtctl.yaml cannot hold credentials; it resolves one through a global context that binds the same environment. Re-run with --global to write there.")
+	warnLocalWrite(ctx, what, local, "Re-run with --global to write there.")
+}
+
+// warnLocalWrite prints the notice of warnLocalWriteTarget for a write that
+// landed in the auto-discovered .dtctl.yaml at path. rerun tells the user how
+// to make the same write in the global config, which differs by command.
+func warnLocalWrite(ctx context.Context, what, path, rerun string) {
+	output.FprintWarning(currentStderr(ctx), "%s written to the local config %s, not your global config", what, path)
+	output.FprintHint(currentStderr(ctx), "A local .dtctl.yaml cannot hold credentials; it resolves one through a global context that binds the same environment. %s", rerun)
 }
 
 // configCmd represents the config command
@@ -104,6 +180,7 @@ func newConfigCmd() *cobra.Command {
 		Long:  `View and modify dtctl configuration including contexts and credentials.`,
 	}
 	stability.MarkStable(c)
+	markLocal(c)
 	return c
 }
 
@@ -114,14 +191,17 @@ func newConfigViewCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "view",
 		Short: "Display the current configuration",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig(cmdContext(cmd))
 			if err != nil {
 				return err
 			}
 
+			// A token loaded from ${VAR} is shown as the reference, never as
+			// the secret it resolved to.
 			printer := newPrinterCtx(cmdContext(cmd))
-			return printer.Print(cfg)
+			return printer.Print(cfg.TokensAsStored())
 		},
 	}
 	stability.MarkStable(c)
@@ -136,6 +216,9 @@ func newConfigInitCmd() *cobra.Command {
 		Use:   "init",
 		Short: "Create a .dtctl.yaml template in the current directory",
 		Long: `Create a project-local .dtctl.yaml configuration template.
+
+The global --context flag names the context in the template; the command
+creates it, so it need not exist yet (default: my-environment).
 
 This creates a .dtctl.yaml file in the current directory with example
 configuration that can be customized for your project. Project-local
@@ -157,6 +240,7 @@ Note that once a .dtctl.yaml exists, config writes target it rather than your
 global config. Pass --global to 'config set-context' / 'config set-credentials'
 to create the global binding this file needs.
 `,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Check if .dtctl.yaml already exists
 			configPath := config.LocalConfigName
@@ -168,7 +252,7 @@ to create the global binding this file needs.
 			}
 
 			// Get context from flag if provided
-			contextName, _ := cmd.Flags().GetString("context")
+			contextName := requestedContext(cmd)
 
 			// Create template config
 			template := createLocalConfigTemplate(contextName)
@@ -196,7 +280,6 @@ to create the global binding this file needs.
 			return nil
 		},
 	}
-	c.Flags().String("context", "", "context name to use in template (default: my-environment)")
 	c.Flags().Bool("force", false, "overwrite existing .dtctl.yaml")
 	stability.MarkStable(c)
 	return c
@@ -233,12 +316,12 @@ func createLocalConfigTemplate(contextName string) *config.Config {
 
 // ContextListItem is a flattened view of a context for table display
 type ContextListItem struct {
-	Current     string `table:"CURRENT"`
-	Name        string `table:"NAME"`
-	Environment string `table:"ENVIRONMENT"`
-	SafetyLevel string `table:"SAFETY-LEVEL"`
-	Profile     string `table:"PROFILE,wide"`
-	Description string `table:"DESCRIPTION,wide"`
+	Current     string `json:"current" table:"CURRENT"`
+	Name        string `json:"name" table:"NAME"`
+	Environment string `json:"environment" table:"ENVIRONMENT"`
+	SafetyLevel string `json:"safety-level" table:"SAFETY-LEVEL"`
+	Profile     string `json:"profile" table:"PROFILE,wide"`
+	Description string `json:"description" table:"DESCRIPTION,wide"`
 }
 
 // configGetContextsCmd lists all contexts
@@ -257,6 +340,7 @@ Examples:
   # List contexts with descriptions
   dtctl config get-contexts -o wide
 `,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return listContexts(cmdContext(cmd))
 		},
@@ -272,9 +356,13 @@ func newConfigCurrentContextCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "current-context",
 		Short: "Display the current context",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig(cmdContext(cmd))
 			if err != nil {
+				return err
+			}
+			if ok, err := printAgentResult(cmdContext(cmd), "config", "current-context", map[string]string{"name": cfg.CurrentContext}); ok {
 				return err
 			}
 			fmt.Fprintln(currentStdout(cmdContext(cmd)), cfg.CurrentContext)
@@ -292,7 +380,7 @@ func newConfigUseContextCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "use-context <context-name>",
 		Short: "Switch to a different context",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return useContext(cmdContext(cmd), args[0])
 		},
@@ -345,7 +433,7 @@ Examples:
   # scan (off by default; see 'dtctl usage')
   dtctl config set-context prod-viewer --usage-tracking
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return setContext(cmdContext(cmd), args[0], contextSettingsFromFlags(cmd))
 		},
@@ -362,15 +450,15 @@ func newConfigSetCredentialsCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "set-credentials <name>",
 		Short: "Set credentials in the config",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			token, _ := cmd.Flags().GetString("token")
 			global, _ := cmd.Flags().GetBool("global")
 
-			cfg, err := loadConfigForWrite(cmdContext(cmd), global)
+			cfg, err := newConfigIfMissing(loadConfigForWrite(cmdContext(cmd), global))
 			if err != nil {
-				cfg = config.NewConfig()
+				return err
 			}
 
 			if err := cfg.SetToken(name, token); err != nil {
@@ -381,9 +469,12 @@ func newConfigSetCredentialsCmd() *cobra.Command {
 				return err
 			}
 
-			if config.IsKeyringAvailable() {
+			switch {
+			case config.IsEnvReference(token):
+				output.FprintSuccess(currentStderr(cmdContext(cmd)), "Credentials %q set as a reference to %s, resolved from the environment at runtime", name, token)
+			case config.IsKeyringAvailable():
 				output.FprintSuccess(currentStderr(cmdContext(cmd)), "Credentials %q stored securely in %s", name, config.KeyringBackend())
-			} else {
+			default:
 				output.FprintWarning(currentStderr(cmdContext(cmd)), "Credentials %q set (stored in plaintext, keyring not available)", name)
 			}
 			if !global {
@@ -432,7 +523,7 @@ Examples:
   # Check what a teardown script would remove, without removing it
   dtctl config delete-credentials incident-token --dry-run
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) != 0 {
 				return nil, cobra.ShellCompDirectiveNoFileComp
@@ -457,10 +548,9 @@ Examples:
 
 // deleteCredentials removes a stored credential and every cached derivative.
 func deleteCredentials(cmd *cobra.Command, name string) error {
-	// loadRawConfig, not loadConfigRaw: this command rewrites the config file,
-	// and the expanding loader would resolve every ${VAR} in it and save the
-	// resolved values back — writing a *different* credential's secret into the
-	// file in plaintext. See CONFIG_CONTRACT.md, "Write rules".
+	// loadRawConfig: this command only rewrites the config file and needs no
+	// resolved value, so it reads the file as written. See CONFIG_CONTRACT.md,
+	// "Write rules".
 	cfg, err := loadRawConfig(cmdContext(cmd))
 	if err != nil {
 		return err
@@ -522,15 +612,14 @@ Supported keys:
     (value: on/off). Development features are unfinished, carry no stability
     guarantees, and are not registered at all until enabled. Run
     'dtctl config list-development' to see them.`,
-		Args: cobra.ExactArgs(2),
+		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			key := args[0]
 			value := args[1]
 
-			cfg, err := loadConfigRaw(cmdContext(cmd))
+			cfg, err := newConfigIfMissing(loadConfigRaw(cmdContext(cmd)))
 			if err != nil {
-				// Create new config if it doesn't exist
-				cfg = config.NewConfig()
+				return err
 			}
 
 			switch {
@@ -571,6 +660,7 @@ This command moves tokens stored in ~/.config/dtctl/config to:
   - Windows: Credential Manager
 
 After migration, tokens are removed from the config file and stored securely.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !config.IsKeyringAvailable() {
 				return fmt.Errorf("keyring not available on this system. Tokens will remain in config file")
@@ -620,7 +710,7 @@ Examples:
   # Describe a specific context
   dtctl config describe-context production
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return describeContext(cmdContext(cmd), args[0])
 		},
@@ -653,7 +743,7 @@ Examples:
   # Delete a context and the credential it references
   dtctl config delete-context staging --delete-credentials
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			deleteCredential, _ := cmd.Flags().GetBool("delete-credentials")
 			return deleteContext(cmd, args[0], deleteCredential)

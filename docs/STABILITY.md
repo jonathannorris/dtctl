@@ -25,8 +25,9 @@ undeclared resolves to `experimental`, never to `stable`.
 The strongest promise dtctl makes is not one a command can acquire by nobody
 having thought about it.
 
-Deprecation is not a tier: a deprecated command is still stable in shape and is
-merely scheduled for removal. It is recorded on the same line.
+Deprecation is not a tier: a deprecated command or flag is still stable in shape
+and is merely scheduled for removal. It is recorded on the same line, naming the
+release that deprecated it, the release it is removed in, and what to use instead.
 
 A flag line ending in `(declared)` carries a tier declaration of its own; any
 other flag inherits its command's. The flags that predate this rule may keep
@@ -95,8 +96,8 @@ lands:
 # which of a hundred invocations still depends on dated surface.
 export DTCTL_NO_DEPRECATED=1
 ./scripts/nightly-report.sh
-# error: this context accepts no deprecated surface: flag --params of command
-#        "exec workflow", deprecated: ... use --input instead.
+# error: this context accepts no deprecated surface: flag --old-name of command
+#        "get workflows", deprecated: ... use --new-name instead.
 ```
 
 Orthogonal to the floor, and not a tier: a deprecated command is still stable
@@ -210,991 +211,1012 @@ deprecation cycle. Nothing stated here is relaxed by reaching 1.0.
 
 ## Summary
 
-- commands: 269 stable, 22 experimental, 16 development
+- commands: 270 stable, 21 experimental, 31 development
 - global flags (accepted on every command): 11
-- entries below (commands + flags): 980
+- entries below (commands + flags): 1001
 
 ## Surface
 
 ```
-(global)                             stable
-  --agent                            stable
-  --check-scopes                     stable
-  --chunk-size                       stable
-  --config                           stable
-  --context                          stable
-  --debug                            stable
-  --jq                               stable
-  --no-agent                         stable
-  --output                           stable
-  --plain                            stable
-  --verbose                          stable
-account                              development  (opt-in key: account)
-account create                       development
-account create service-user          development
-  --description                      development
-  --dry-run                          development
-  --name                             development
-account create token                 development
-  --dry-run                          development
-  --expires                          development
-  --expires-at                       development
-  --name                             development
-  --resource                         development
-  --scope                            development
-  --tag                              development
-  --user-uuid                        development
-account delete                       development
-account delete service-user          development
-  --dry-run                          development
-account delete token                 development
-  --dry-run                          development
-account list                         development
-account list service-user            development
-account list token                   development
-account login                        development
-  --account-uuid                     development
-  --timeout                          development
-account status                       development
-alias                                stable
-alias delete                         stable
-alias export                         stable
-  --file                             stable
-alias import                         stable
-  --file                             stable
-  --overwrite                        stable
-alias list                           stable
-alias set                            stable
-apply                                stable
-  --create-snapshot                  stable
-  --dry-run                          stable
-  --file                             stable
-  --id                               stable
-  --label                            stable
-  --no-hooks                         stable
-  --set                              stable
-  --share-environment                stable
-  --show-diff                        stable
-  --snapshot-description             stable
-  --type                             stable
-  --write-id                         stable
-apply extension-config               stable
-  --dry-run                          stable
-  --file                             stable
-  --scope                            stable
-  --set                              stable
-auth                                 stable
-auth login                           stable
-  --account-urn                      stable
-  --client-id                        stable
-  --client-secret                    stable
-  --context                          stable
-  --environment                      stable
-  --safety-level                     stable
-  --scopes                           stable
-  --timeout                          stable
-  --token-name                       stable
-auth logout                          stable
-  --remove-context                   stable
-auth refresh                         stable
-auth status                          stable
-auth whoami                          stable
-  --id-only                          stable
-  --refresh                          stable
-claim                                experimental  since 0.41.0
-claim environment-share              experimental  since 0.41.0
-  --dry-run                          experimental
-commands                             stable
-  --brief                            stable
-  --full                             stable
-  --required-scopes                  stable
-commands howto                       stable
-completion                           stable
-config                               stable
-config current-context               stable
-config delete-context                stable
-  --delete-credentials               stable
-  --dry-run                          stable
-config delete-credentials            stable
-  --dry-run                          stable
-config describe-context              stable
-config get-contexts                  stable
-config init                          stable
-  --context                          stable
-  --force                            stable
-config list-development              stable
-config migrate-tokens                stable
-config set                           stable
-config set-context                   stable
-  --description                      stable
-  --environment                      stable
-  --global                           stable
-  --min-stability                    stable
-  --profile                          stable
-  --safety-level                     stable
-  --stability-exception              stable
-  --token-ref                        stable
-  --usage-tracking                   experimental  since 0.43.0  (declared)
-config set-credentials               stable
-  --global                           stable
-  --token                            stable
-config use-context                   stable
-config view                          stable
-create                               stable
-create anomaly-detector              stable
-  --dry-run                          stable
-  --file                             stable
-  --set                              stable
-create aws                           stable
-create aws connection                stable
-  --dry-run                          stable
-  --name                             stable
-  --roleArn                          experimental  since 0.39.0  (declared)
-create aws monitoring                stable
-  --central-enrichment               stable
-  --credentials                      stable
-  --dry-run                          stable
-  --featureSets                      experimental  since 0.39.0  (declared)
-  --name                             stable
-  --regions                          stable
-create azure                         stable
-create azure connection              stable
-  --applicationId                    experimental  since 0.39.0  (declared)
-  --clientSecret                     experimental  since 0.39.0  (declared)
-  --directoryId                      experimental  since 0.39.0  (declared)
-  --dry-run                          stable
-  --issuer                           stable
-  --name                             stable
-  --type                             stable
-create azure monitoring              stable
-  --central-enrichment               stable
-  --credentials                      stable
-  --dry-run                          stable
-  --featureSets                      experimental  since 0.39.0  (declared)
-  --featuresets                      experimental  since 0.39.0  (declared)
-  --locationFiltering                experimental  since 0.39.0  (declared)
-  --name                             stable
-create breakpoint                    experimental  since 0.39.0
-  --dry-run                          experimental
-  --filters                          experimental
-  --yes                              experimental
-create bucket                        stable
-  --display-name                     stable
-  --dry-run                          stable
-  --file                             stable
-  --name                             stable
-  --retention                        stable
-  --table                            stable
-create dashboard                     stable
-  --description                      stable
-  --dry-run                          stable
-  --file                             stable
-  --id                               stable
-  --name                             stable
-  --set                              stable
-create document                      stable
-  --description                      stable
-  --dry-run                          stable
-  --file                             stable
-  --id                               stable
-  --label                            stable
-  --name                             stable
-  --set                              stable
-  --type                             stable
-create edgeconnect                   stable
-  --dry-run                          stable
-  --file                             stable
-  --host-patterns                    stable
-  --name                             stable
-create extension                     stable
-  --dry-run                          stable
-  --file                             stable
-  --hub-extension                    stable
-  --version                          stable
-create gcp                           stable
-create gcp connection                stable
-  --dry-run                          stable
-  --name                             stable
-  --serviceAccountId                 experimental  since 0.39.0  (declared)
-  --serviceaccountid                 experimental  since 0.39.0  (declared)
-create gcp monitoring                stable
-  --central-enrichment               stable
-  --credentials                      stable
-  --dry-run                          stable
-  --featureSets                      experimental  since 0.39.0  (declared)
-  --featuresets                      experimental  since 0.39.0  (declared)
-  --locationFiltering                experimental  since 0.39.0  (declared)
-  --name                             stable
-create lookup                        stable
-  --description                      stable
-  --display-name                     stable
-  --dry-run                          stable
-  --file                             stable
-  --locale                           stable
-  --lookup-field                     stable
-  --parse-pattern                    stable
-  --path                             stable
-  --skip-records                     stable
-  --timezone                         stable
-create notebook                      stable
-  --description                      stable
-  --dry-run                          stable
-  --file                             stable
-  --id                               stable
-  --name                             stable
-  --set                              stable
-create scheduling-rule               stable
-  --dry-run                          stable
-  --file                             stable
-  --set                              stable
-create segment                       stable
-  --dry-run                          stable
-  --file                             stable
-create settings                      stable
-  --dry-run                          stable
-  --file                             stable
-  --schema                           stable
-  --scope                            stable
-  --set                              stable
-  --validate-only                    stable
-create slo                           stable
-  --dry-run                          stable
-  --file                             stable
-  --set                              stable
-create workflow                      stable
-  --dry-run                          stable
-  --file                             stable
-  --set                              stable
-ctx                                  stable
-ctx current                          stable
-ctx delete                           stable
-  --delete-credentials               stable
-  --dry-run                          stable
-ctx describe                         stable
-ctx set                              stable
-  --description                      stable
-  --environment                      stable
-  --global                           stable
-  --min-stability                    stable
-  --profile                          stable
-  --safety-level                     stable
-  --stability-exception              stable
-  --token-ref                        stable
-  --usage-tracking                   experimental  since 0.43.0  (declared)
-ctx token                            stable
-delete                               stable
-delete anomaly-detector              stable
-  --dry-run                          stable
-  --yes                              stable
-delete app                           stable
-  --dry-run                          stable
-  --yes                              stable
-delete aws                           stable
-delete aws connection                stable
-  --dry-run                          stable
-delete aws monitoring                stable
-  --dry-run                          stable
-delete azure                         stable
-delete azure connection              stable
-  --dry-run                          stable
-delete azure monitoring              stable
-  --dry-run                          stable
-delete breakpoint                    experimental  since 0.39.0
-  --all                              experimental
-  --dry-run                          experimental
-  --yes                              experimental
-delete bucket                        stable
-  --confirm                          stable
-  --dry-run                          stable
-  --yes                              stable
-delete dashboard                     stable
-  --dry-run                          stable
-  --yes                              stable
-delete document                      stable
-  --dry-run                          stable
-  --yes                              stable
-delete edgeconnect                   stable
-  --dry-run                          stable
-  --yes                              stable
-delete gcp                           stable
-delete gcp connection                stable
-  --dry-run                          stable
-delete gcp monitoring                stable
-  --dry-run                          stable
-delete lookup                        stable
-  --dry-run                          stable
-  --yes                              stable
-delete notebook                      stable
-  --dry-run                          stable
-  --yes                              stable
-delete notification                  stable
-  --dry-run                          stable
-  --yes                              stable
-delete scheduling-rule               stable
-  --dry-run                          stable
-  --yes                              stable
-delete segment                       stable
-  --confirm                          stable
-  --dry-run                          stable
-  --yes                              stable
-delete settings                      stable
-  --dry-run                          stable
-  --yes                              stable
-delete slo                           stable
-  --dry-run                          stable
-  --yes                              stable
-delete trash                         stable
-  --dry-run                          stable
-  --permanent                        stable
-  --yes                              stable
-delete workflow                      stable
-  --dry-run                          stable
-  --yes                              stable
-describe                             stable
-describe action                      development  (opt-in key: actions)
-describe analyzer                    stable
-  --doc                              stable
-describe anomaly-detector            stable
-describe api                         stable
-  --operation                        stable
-  --raw                              stable
-  --spill                            stable
-  --spill-format                     stable
-  --spill-threshold                  stable
-  --spill-to                         stable
-describe app                         stable
-describe aws                         stable
-describe aws connection              stable
-describe aws monitoring              stable
-describe azure                       stable
-describe azure connection            stable
-describe azure monitoring            stable
-describe breakpoint                  experimental  since 0.39.0
-describe bucket                      stable
-describe dashboard                   stable
-describe document                    stable
-describe edgeconnect                 stable
-describe environment                 stable
-describe extension                   stable
-  --active-gate-groups               stable
-  --assets                           stable
-  --feature-set-metrics              stable
-  --full                             stable
-  --monitoring-configuration-schema  stable
-  --no-fluff                         stable
-  --version                          stable
-describe extension-config            stable
-  --config-id                        stable
-describe function                    stable
-describe gcp                         stable
-describe gcp connection              stable
-describe gcp monitoring              stable
-describe group                       stable
-describe hub-extensions              stable
-describe intent                      stable
-describe license                     stable
-describe lookup                      stable
-describe notebook                    stable
-describe scheduling-rule             stable
-describe segment                     stable
-describe settings                    stable
-describe settings-schema             stable
-describe slo                         stable
-describe trash                       stable
-describe user                        stable
-describe workflow                    stable
-describe workflow-execution          stable
-diff                                 stable
-  --color                            stable
-  --context                          experimental  since 0.39.0  (declared)
-  --file                             stable
-  --format                           stable
-  --ignore-metadata                  stable
-  --ignore-order                     stable
-  --output                           experimental  since 0.39.0  (declared)
-  --quiet                            stable
-  --semantic                         stable
-  --side-by-side                     stable
-disable                              stable
-disable aws                          stable
-disable aws monitoring               stable
-  --dry-run                          stable
-  --name                             stable
-disable azure                        stable
-disable azure monitoring             stable
-  --dry-run                          stable
-  --name                             stable
-disable gcp                          stable
-disable gcp monitoring               stable
-  --dry-run                          stable
-  --name                             stable
-doctor                               stable
-download                             stable
-download extension                   stable
-  --version                          stable
-edit                                 stable
-edit anomaly-detector                stable
-edit aws                             stable
-edit aws monitoring                  stable
-  --format                           stable
-  --name                             stable
-edit azure                           stable
-edit azure monitoring                stable
-  --format                           stable
-  --name                             stable
-edit dashboard                       stable
-  --create-snapshot                  stable
-  --format                           stable
-  --snapshot-description             stable
-edit document                        stable
-  --create-snapshot                  stable
-  --format                           stable
-  --snapshot-description             stable
-edit gcp                             stable
-edit gcp monitoring                  stable
-  --format                           stable
-  --name                             stable
-edit notebook                        stable
-  --create-snapshot                  stable
-  --format                           stable
-  --snapshot-description             stable
-edit segment                         stable
-  --format                           stable
-edit setting                         stable
-  --format                           stable
-  --validate-only                    stable
-edit workflow                        stable
-  --format                           stable
-enable                               stable
-enable aws                           stable
-enable aws monitoring                stable
-  --dry-run                          stable
-  --name                             stable
-  --roleArn                          experimental  since 0.39.0  (declared)
-enable azure                         stable
-enable azure monitoring              stable
-  --applicationId                    experimental  since 0.39.0  (declared)
-  --directoryId                      experimental  since 0.39.0  (declared)
-  --dry-run                          stable
-  --name                             stable
-enable gcp                           stable
-enable gcp monitoring                stable
-  --dry-run                          stable
-  --name                             stable
-  --serviceAccountId                 experimental  since 0.39.0  (declared)
-exec                                 stable
-exec analyzer                        stable
-  --file                             stable
-  --input                            stable
-  --precision                        experimental  since 0.42.0  (declared)
-  --query                            stable
-  --series                           experimental  since 0.42.0  (declared)
-  --timeout                          experimental  since 0.39.0  (declared)
-  --validate                         stable
-  --wait                             experimental  since 0.39.0  (declared)
-exec api                             stable
-  --data                             stable
-  --dry-run                          stable
-  --header                           stable
-  --method                           stable
-exec copilot                         stable
-  --context                          experimental  since 0.39.0  (declared)
-  --file                             stable
-  --instruction                      stable
-  --no-docs                          stable
-  --stream                           stable
-exec copilot document-search         stable
-  --collections                      stable
-  --exclude                          stable
-exec copilot dql2nl                  stable
-  --file                             stable
-exec copilot nl2dql                  stable
-  --file                             stable
-exec dql                             stable
-  --file                             stable
-exec function                        stable
-  --code                             stable
-  --data                             stable
-  --defer                            stable
-  --file                             stable
-  --method                           stable
-  --payload                          stable
-  --sdk-major-versions               stable  (declared)
-exec preview-processor               stable
-  --config-id                        stable
-  --file                             stable
-exec profiling                       experimental  since 0.47.0
-exec profiling allocations           experimental  since 0.47.0
-  --app-only                         experimental
-  --default-timeframe-end            experimental
-  --default-timeframe-start          experimental
-  --limit                            experimental
-  --raw                              experimental
-  --survivors-only                   experimental
-exec profiling hotspots              experimental  since 0.47.0
-  --app-only                         experimental
-  --default-timeframe-end            experimental
-  --default-timeframe-start          experimental
-  --focus                            experimental
-  --leaf-type                        experimental
-  --limit                            experimental
-  --raw                              experimental
-  --show-waiting                     experimental
-  --sort                             experimental
-  --state                            experimental
-  --view                             experimental
-exec slo                             stable
-  --timeout                          experimental  since 0.39.0  (declared)
-exec workflow                        experimental  since 0.39.0
-  --input                            experimental
-  --params                           experimental
-  --show-results                     experimental
-  --timeout                          experimental
-  --wait                             experimental
-find                                 stable
-find intents                         stable
-  --data                             stable
-  --data-file                        stable
-  --limit                            stable
-get                                  stable
-  --fields                           experimental  since 0.40.0  (declared)
-  --limit                            experimental  since 0.40.0  (declared)
-get actions                          development  (opt-in key: actions)
-  --app                              development
-  --filter                           development
-  --name                             development
-get analyzers                        stable
-  --filter                           stable
-get anomaly-detectors                stable
-  --enabled                          stable
-get apis                             stable
-  --ops-count                        stable
-  --uncovered                        stable
-get apps                             stable
-get aws                              stable
-get aws connections                  stable
-get aws monitoring                   stable
-get aws monitoring-feature-sets      stable
-get aws monitoring-regions           stable
-get azure                            stable
-get azure connections                stable
-get azure monitoring                 stable
-get azure monitoring-feature-sets    stable
-get azure monitoring-locations       stable
-get breakpoints                      experimental  since 0.39.0
-get buckets                          stable
-get copilot-skills                   stable
-get dashboards                       stable
-  --add-fields                       stable
-  --admin-access                     stable
-  --filter                           stable
-  --interval                         stable
-  --mine                             stable
-  --name                             stable
-  --sort                             stable
-  --watch                            stable
-  --watch-only                       stable
-get documents                        stable
-  --add-fields                       stable
-  --admin-access                     stable
-  --filter                           stable
-  --interval                         stable
-  --mine                             stable
-  --name                             stable
-  --sort                             stable
-  --type                             stable
-  --types                            stable
-  --watch                            stable
-  --watch-only                       stable
-get edgeconnects                     stable
-get environment                      stable
-get extension-configs                stable
-  --config-id                        stable
-  --version                          stable
-get extensions                       stable
-  --name                             stable
-get functions                        stable
-  --app                              stable
-get gcp                              stable
-get gcp connections                  stable
-get gcp connections principal        stable
-get gcp monitoring                   stable
-get gcp monitoring-feature-sets      stable
-get gcp monitoring-locations         stable
-get groups                           stable
-  --filter                           stable
-get hub-extension-releases           stable
-get hub-extensions                   stable
-  --filter                           stable
-get intents                          stable
-  --app                              stable
-get license                          stable
-get license-settings                 stable
-get lookups                          stable
-get notebooks                        stable
-  --add-fields                       stable
-  --admin-access                     stable
-  --filter                           stable
-  --interval                         stable
-  --mine                             stable
-  --name                             stable
-  --sort                             stable
-  --watch                            stable
-  --watch-only                       stable
-get notifications                    stable
-  --type                             stable
-get scheduling-rules                 stable
-  --interval                         stable
-  --limit                            stable
-  --watch                            stable
-  --watch-only                       stable
-get sdk-versions                     stable
-get segments                         stable
-get settings                         stable
-  --schema                           stable
-  --scope                            stable
-get settings-schemas                 stable
-get slo-templates                    stable
-  --filter                           stable
-get slos                             stable
-  --filter                           stable
-get snapshots                        experimental  since 0.39.0
-  --decode-snapshots                 experimental
-  --default-timeframe-end            experimental
-  --default-timeframe-start          experimental
-  --limit                            experimental
-  --max-result-records               experimental
-  --metadata                         experimental
-  --no-progress                      experimental
-get trash                            stable
-  --deleted-after                    stable
-  --deleted-before                   stable
-  --deleted-by                       stable
-  --interval                         stable
-  --type                             stable
-  --watch                            stable
-  --watch-only                       stable
-get users                            stable
-  --filter                           stable
-get wfe-task-result                  stable
-  --task                             stable
-get workflow-executions              stable
-  --limit                            stable
-  --started-since                    stable
-  --started-until                    stable
-  --state                            stable
-  --trigger                          stable
-  --workflow                         stable
-get workflows                        stable
-  --filter                           stable
-  --interval                         stable
-  --limit                            stable
-  --mine                             stable
-  --trigger                          experimental  since 0.39.0  (declared)
-  --type                             stable
-  --watch                            stable
-  --watch-only                       stable
-history                              stable
-history dashboard                    stable
-history document                     stable
-history notebook                     stable
-history workflow                     stable
-inspect                              stable
-  --fields                           stable
-  --head                             stable
-  --limit                            stable
-  --list                             stable
-  --offset                           stable
-  --page                             stable
-  --sample                           stable
-  --schema                           stable
-  --spill                            stable
-  --spill-format                     stable
-  --spill-threshold                  stable
-  --spill-to                         stable
-  --stats                            stable
-  --tail                             stable
-inventory                            experimental  since 0.39.0
-  --budget-queries                   experimental
-  --budget-seconds                   experimental
-  --definitions                      experimental
-  --max-result-bytes                 experimental
-  --no-builtin-definitions           experimental
-  --scan-limit-gbytes                experimental
-inventory arrivals                   experimental
-  --budget-queries                   experimental
-  --budget-seconds                   experimental
-  --definitions                      experimental
-  --max-result-bytes                 experimental
-  --no-builtin-definitions           experimental
-  --no-sample                        experimental
-  --require                          experimental
-  --scan-limit-gbytes                experimental
-  --scope                            experimental
-  --signals                          experimental
-  --since                            experimental
-  --stale-after                      experimental
-logs                                 stable
-logs workflow-execution              experimental  since 0.39.0
-  --all                              experimental
-  --follow                           experimental  since 0.39.0  (declared)
-  --task                             experimental
-  --tasks                            experimental
-open                                 stable
-open intent                          stable
-  --browser                          stable
-  --data                             stable
-  --data-file                        stable
-plugin                               stable
-plugin list                          stable
-query                                stable
-  --client-context                   stable
-  --compact                          experimental  since 0.40.0  (declared)
-  --decode-snapshots                 experimental  since 0.39.0  (declared)
-  --default-sampling-ratio           stable
-  --default-scan-limit-gbytes        stable
-  --default-timeframe-end            stable
-  --default-timeframe-start          stable
-  --dql                              stable
-  --enable-preview                   stable
-  --enforce-query-consumption-limit  stable
-  --fetch-timeout-seconds            stable
-  --file                             stable
-  --fullscreen                       stable
-  --height                           stable
-  --include-contributions            stable
-  --include-types                    stable
-  --interval                         stable
-  --live                             stable
-  --locale                           stable
-  --max-field-chars                  experimental  since 0.40.0  (declared)
-  --max-output-bytes                 experimental  since 0.40.0  (declared)
-  --max-output-tokens                experimental  since 0.40.0  (declared)
-  --max-result-bytes                 stable
-  --max-result-records               stable
-  --metadata                         stable
-  --no-progress                      stable
-  --no-query-limits                  stable
-  --precision                        experimental  since 0.40.0  (declared)
-  --segment                          stable
-  --segment-var                      stable
-  --segments-file                    stable
-  --series                           experimental  since 0.40.0  (declared)
-  --set                              stable
-  --spill                            stable
-  --spill-format                     stable
-  --spill-threshold                  stable
-  --spill-to                         stable
-  --timezone                         stable
-  --typed                            stable
-  --width                            stable
-restore                              stable
-restore dashboard                    stable
-  --dry-run                          stable
-  --yes                              stable  (declared)
-restore document                     stable
-  --dry-run                          stable
-  --yes                              stable  (declared)
-restore notebook                     stable
-  --dry-run                          stable
-  --yes                              stable  (declared)
-restore trash                        stable
-  --dry-run                          stable
-  --force                            stable
-  --new-name                         stable
-  --yes                              stable  (declared)
-restore workflow                     stable
-  --dry-run                          stable
-  --yes                              stable  (declared)
-serve                                development  (opt-in key: serve)
-serve http                           development
-  --addr                             development
-  --idle-timeout                     development
-  --max-duration                     development
-  --max-queued                       development
-  --max-request-bytes                development
-  --read-timeout                     development
-  --write-timeout                    development
-share                                stable
-share dashboard                      stable
-  --access                           stable
-  --dry-run                          stable
-  --environment                      experimental  since 0.46.0  (declared)
-  --group                            stable
-  --no-notify                        experimental  since 0.40.0  (declared)
-  --user                             stable
-share document                       stable
-  --access                           stable
-  --dry-run                          stable
-  --environment                      experimental  since 0.46.0  (declared)
-  --group                            stable
-  --no-notify                        experimental  since 0.40.0  (declared)
-  --user                             stable
-share notebook                       stable
-  --access                           stable
-  --dry-run                          stable
-  --environment                      experimental  since 0.46.0  (declared)
-  --group                            stable
-  --no-notify                        experimental  since 0.40.0  (declared)
-  --user                             stable
-skills                               stable
-skills install                       stable
-  --cross-client                     stable
-  --for                              stable
-  --force                            stable
-  --global                           stable
-  --list                             stable
-skills status                        stable
-  --for                              stable
-skills uninstall                     stable
-  --cross-client                     stable
-  --for                              stable
-token-scopes                         stable
-translate                            stable
-translate classic-pipelines          stable
-  --include-sample-data              stable
-  --skip-builtin-processing-rules    stable
-  --skip-disabled-rules              stable
-translate lql-to-dql                 stable
-  --file                             stable
-unshare                              stable
-unshare dashboard                    stable
-  --access                           stable
-  --all                              stable
-  --dry-run                          stable
-  --environment                      experimental  since 0.46.0  (declared)
-  --group                            stable
-  --user                             stable
-unshare document                     stable
-  --access                           stable
-  --all                              stable
-  --dry-run                          stable
-  --environment                      experimental  since 0.46.0  (declared)
-  --group                            stable
-  --user                             stable
-unshare notebook                     stable
-  --access                           stable
-  --all                              stable
-  --dry-run                          stable
-  --environment                      experimental  since 0.46.0  (declared)
-  --group                            stable
-  --user                             stable
-update                               stable
-update aws                           stable
-update aws connection                experimental  since 0.39.0
-  --dry-run                          experimental
-  --name                             experimental
-  --roleArn                          experimental  since 0.39.0  (declared)
-update aws monitoring                stable
-  --dry-run                          stable
-  --featureSets                      experimental  since 0.39.0  (declared)
-  --name                             stable
-  --regions                          stable
-update azure                         stable
-update azure connection              experimental  since 0.39.0
-  --aplicationID                     experimental  since 0.39.0  (declared)
-  --applicationID                    experimental  since 0.39.0  (declared)
-  --applicationId                    experimental  since 0.39.0  (declared)
-  --clientSecret                     experimental  since 0.39.0  (declared)
-  --directoryID                      experimental  since 0.39.0  (declared)
-  --directoryId                      experimental  since 0.39.0  (declared)
-  --dry-run                          experimental
-  --name                             experimental
-update azure monitoring              experimental  since 0.39.0
-  --dry-run                          experimental
-  --featureSets                      experimental  since 0.39.0  (declared)
-  --featuresets                      experimental  since 0.39.0  (declared)
-  --locationFiltering                experimental  since 0.39.0  (declared)
-  --name                             experimental
-update breakpoint                    experimental  since 0.39.0
-  --condition                        experimental
-  --dry-run                          experimental
-  --enabled                          experimental
-  --filters                          experimental
-  --log-message                      experimental
-  --yes                              experimental
-update document                      stable
-  --create-snapshot                  stable
-  --dry-run                          stable
-  --file                             stable
-  --id                               stable
-  --label                            stable
-  --set                              stable
-  --show-diff                        stable
-  --snapshot-description             stable
-  --type                             stable
-update extension                     stable
-  --dry-run                          stable
-  --hub-latest                       stable
-  --latest                           stable
-  --version                          stable
-  --with-configurations              stable
-update extensions                    stable
-  --all                              stable
-  --dry-run                          stable
-  --hub-latest                       stable
-  --latest                           stable
-  --with-configurations              stable
-update gcp                           stable
-update gcp connection                experimental  since 0.39.0
-  --dry-run                          experimental
-  --name                             experimental
-  --serviceAccountId                 experimental  since 0.39.0  (declared)
-  --serviceaccountid                 experimental  since 0.39.0  (declared)
-update gcp monitoring                experimental  since 0.39.0
-  --dry-run                          experimental
-  --featureSets                      experimental  since 0.39.0  (declared)
-  --featuresets                      experimental  since 0.39.0  (declared)
-  --locationFiltering                experimental  since 0.39.0  (declared)
-  --name                             experimental
-update settings                      stable
-usage                                experimental  since 0.43.0
-  --all-contexts                     experimental
-usage reset                          experimental  since 0.43.0
-  --all-contexts                     experimental
-  --yes                              experimental
-verify                               stable
-verify analyzer                      stable
-  --file                             stable
-  --input                            stable
-  --query                            stable
-verify openpipeline-dql-processor    stable
-  --config-id                        stable
-  --file                             stable
-verify openpipeline-matcher          stable
-  --config-id                        stable
-  --context                          experimental  since 0.39.0  (declared)
-  --file                             stable
-verify query                         stable
-  --canonical                        stable
-  --client-context                   stable
-  --fail-on-warn                     stable
-  --file                             stable
-  --locale                           stable
-  --set                              stable
-  --timezone                         stable
-version                              stable
-wait                                 stable
-wait query                           stable
-  --backoff-multiplier               stable
-  --default-sampling-ratio           stable
-  --default-scan-limit-gbytes        stable
-  --default-timeframe-end            stable
-  --default-timeframe-start          stable
-  --fetch-timeout-seconds            stable
-  --file                             stable
-  --for                              stable
-  --initial-delay                    stable
-  --locale                           stable
-  --max-attempts                     stable
-  --max-interval                     stable
-  --max-result-bytes                 stable
-  --max-result-records               stable
-  --min-interval                     stable
-  --no-query-limits                  stable
-  --quiet                            stable
-  --set                              stable
-  --timeout                          stable
-  --timezone                         stable
-  --verbose                          experimental  since 0.39.0  (declared)
+(global)                                       stable
+  --agent                                      stable
+  --check-scopes                               stable
+  --chunk-size                                 stable
+  --config                                     stable
+  --context                                    stable
+  --debug                                      stable
+  --jq                                         stable
+  --no-agent                                   stable
+  --output                                     stable
+  --plain                                      stable
+  --verbose                                    stable
+account                                        development  (opt-in key: account)
+account create                                 development
+account create service-user                    development
+  --description                                development
+  --dry-run                                    development
+  --name                                       development
+account create token                           development
+  --dry-run                                    development
+  --expires                                    development
+  --expires-at                                 development
+  --name                                       development
+  --resource                                   development
+  --scope                                      development
+  --tag                                        development
+  --user-uuid                                  development
+account delete                                 development
+account delete service-user                    development
+  --dry-run                                    development
+account delete token                           development
+  --dry-run                                    development
+account list                                   development
+account list service-user                      development
+account list token                             development
+account login                                  development
+  --account-uuid                               development
+  --timeout                                    development
+account status                                 development
+alias                                          stable
+alias delete                                   stable
+alias export                                   stable
+  --file                                       stable
+alias import                                   stable
+  --file                                       stable
+  --overwrite                                  stable
+alias list                                     stable
+alias set                                      stable
+apply                                          stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --create-snapshot                            stable
+  --dry-run                                    stable
+  --file                                       stable
+  --id                                         stable
+  --label                                      stable
+  --no-hooks                                   stable
+  --set                                        stable
+  --show-diff                                  stable
+  --snapshot-description                       stable
+  --type                                       stable
+  --write-id                                   stable
+apply extension-config                         stable
+  --dry-run                                    stable
+  --file                                       stable
+  --scope                                      stable
+  --set                                        stable
+auth                                           stable
+auth login                                     stable
+  --account-urn                                stable
+  --client-id                                  stable
+  --client-secret                              stable
+  --environment                                stable
+  --safety-level                               stable
+  --scopes                                     stable
+  --timeout                                    stable
+  --token-name                                 stable
+auth logout                                    stable
+  --remove-context                             stable
+auth refresh                                   stable
+auth status                                    stable
+auth whoami                                    stable
+  --id-only                                    stable
+  --refresh                                    stable
+claim                                          experimental  since 0.41.0
+claim environment-share                        experimental  since 0.41.0
+  --dry-run                                    experimental
+commands                                       stable
+  --brief                                      stable
+  --full                                       stable
+  --required-scopes                            stable
+commands howto                                 stable
+completion                                     stable
+config                                         stable
+config current-context                         stable
+config delete-context                          stable
+  --delete-credentials                         stable
+  --dry-run                                    stable
+config delete-credentials                      stable
+  --dry-run                                    stable
+config describe-context                        stable
+config get-contexts                            stable
+config init                                    stable
+  --force                                      stable
+config list-development                        stable
+config migrate-tokens                          stable
+config set                                     stable
+config set-context                             stable
+  --description                                stable
+  --environment                                stable
+  --fm-project                                 experimental  since 0.50.0  (declared)
+  --global                                     stable
+  --min-stability                              stable
+  --profile                                    stable
+  --safety-level                               stable
+  --stability-exception                        stable
+  --token-ref                                  stable
+  --usage-tracking                             experimental  since 0.43.0  (declared)
+config set-credentials                         stable
+  --global                                     stable
+  --token                                      stable
+config use-context                             stable
+config view                                    stable
+create                                         stable
+create anomaly-detector                        stable
+  --dry-run                                    stable
+  --file                                       stable
+  --set                                        stable
+create aws                                     stable
+create aws connection                          stable
+  --dry-run                                    stable
+  --name                                       stable
+  --role-arn                                   experimental  since 0.48.0  (declared)
+create aws monitoring                          stable
+  --central-enrichment                         stable
+  --credentials                                stable
+  --dry-run                                    stable
+  --feature-sets                               experimental  since 0.48.0  (declared)
+  --name                                       stable
+  --regions                                    stable
+create azure                                   stable
+create azure connection                        stable
+  --application-id                             experimental  since 0.48.0  (declared)
+  --client-secret                              experimental  since 0.48.0  (declared)
+  --directory-id                               experimental  since 0.48.0  (declared)
+  --dry-run                                    stable
+  --issuer                                     stable
+  --name                                       stable
+  --type                                       stable
+create azure monitoring                        stable
+  --central-enrichment                         stable
+  --credentials                                stable
+  --dry-run                                    stable
+  --feature-sets                               experimental  since 0.48.0  (declared)
+  --locations                                  experimental  since 0.48.0  (declared)
+  --name                                       stable
+create breakpoint                              experimental  since 0.39.0
+  --dry-run                                    experimental
+  --filters                                    experimental
+  --yes                                        experimental
+create bucket                                  stable
+  --display-name                               stable
+  --dry-run                                    stable
+  --file                                       stable
+  --name                                       stable
+  --retention                                  stable
+  --table                                      stable
+create dashboard                               stable
+  --description                                stable
+  --dry-run                                    stable
+  --file                                       stable
+  --id                                         stable
+  --name                                       stable
+  --set                                        stable
+create document                                stable
+  --description                                stable
+  --dry-run                                    stable
+  --file                                       stable
+  --id                                         stable
+  --label                                      stable
+  --name                                       stable
+  --set                                        stable
+  --type                                       stable
+create edgeconnect                             stable
+  --dry-run                                    stable
+  --file                                       stable
+  --host-patterns                              stable
+  --name                                       stable
+create extension                               stable
+  --dry-run                                    stable
+  --file                                       stable
+  --hub-extension                              stable
+  --version                                    stable
+create gcp                                     stable
+create gcp connection                          stable
+  --dry-run                                    stable
+  --name                                       stable
+  --service-account-id                         experimental  since 0.48.0  (declared)
+create gcp monitoring                          stable
+  --central-enrichment                         stable
+  --credentials                                stable
+  --dry-run                                    stable
+  --feature-sets                               experimental  since 0.48.0  (declared)
+  --locations                                  experimental  since 0.48.0  (declared)
+  --name                                       stable
+create lookup                                  stable
+  --description                                stable
+  --display-name                               stable
+  --dry-run                                    stable
+  --file                                       stable
+  --locale                                     stable
+  --lookup-field                               stable
+  --parse-pattern                              stable
+  --path                                       stable
+  --skip-records                               stable
+  --timezone                                   stable
+create notebook                                stable
+  --description                                stable
+  --dry-run                                    stable
+  --file                                       stable
+  --id                                         stable
+  --name                                       stable
+  --set                                        stable
+create scheduling-rule                         stable
+  --dry-run                                    stable
+  --file                                       stable
+  --set                                        stable
+create segment                                 stable
+  --dry-run                                    stable
+  --file                                       stable
+create settings                                stable
+  --dry-run                                    stable
+  --file                                       stable
+  --schema                                     stable
+  --scope                                      stable
+  --set                                        stable
+  --validate-only                              stable
+create slo                                     stable
+  --dry-run                                    stable
+  --file                                       stable
+  --set                                        stable
+create workflow                                stable
+  --dry-run                                    stable
+  --file                                       stable
+  --set                                        stable
+ctx                                            stable
+ctx current                                    stable
+ctx delete                                     stable
+  --delete-credentials                         stable
+  --dry-run                                    stable
+ctx describe                                   stable
+ctx set                                        stable
+  --description                                stable
+  --environment                                stable
+  --fm-project                                 experimental  since 0.50.0  (declared)
+  --global                                     stable
+  --min-stability                              stable
+  --profile                                    stable
+  --safety-level                               stable
+  --stability-exception                        stable
+  --token-ref                                  stable
+  --usage-tracking                             experimental  since 0.43.0  (declared)
+ctx token                                      stable
+delete                                         stable
+delete anomaly-detector                        stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete app                                     stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete aws                                     stable
+delete aws connection                          stable
+  --dry-run                                    stable
+delete aws monitoring                          stable
+  --dry-run                                    stable
+delete azure                                   stable
+delete azure connection                        stable
+  --dry-run                                    stable
+delete azure monitoring                        stable
+  --dry-run                                    stable
+delete breakpoint                              experimental  since 0.39.0
+  --all                                        experimental
+  --dry-run                                    experimental
+  --yes                                        experimental
+delete bucket                                  stable
+  --confirm                                    stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete dashboard                               stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete document                                stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete edgeconnect                             stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete gcp                                     stable
+delete gcp connection                          stable
+  --dry-run                                    stable
+delete gcp monitoring                          stable
+  --dry-run                                    stable
+delete lookup                                  stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete notebook                                stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete notification                            stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete scheduling-rule                         stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete segment                                 stable
+  --confirm                                    stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete settings                                stable
+  --admin-access                               experimental  since 0.49.0  (declared)
+  --dry-run                                    stable
+  --yes                                        stable
+delete slo                                     stable
+  --dry-run                                    stable
+  --yes                                        stable
+delete trash                                   stable
+  --dry-run                                    stable
+  --permanent                                  stable
+  --yes                                        stable
+delete workflow                                stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --dry-run                                    stable
+  --yes                                        stable
+describe                                       stable
+describe action                                development  (opt-in key: actions)
+describe analyzer                              stable
+  --doc                                        stable
+describe anomaly-detector                      stable
+describe api                                   stable
+  --operation                                  stable
+  --raw                                        stable
+  --spill                                      stable
+  --spill-format                               stable
+  --spill-threshold                            stable
+  --spill-to                                   stable
+describe app                                   stable
+describe aws                                   stable
+describe aws connection                        stable
+describe aws monitoring                        stable
+describe azure                                 stable
+describe azure connection                      stable
+describe azure monitoring                      stable
+describe breakpoint                            experimental  since 0.39.0
+describe bucket                                stable
+describe dashboard                             stable
+describe document                              stable
+describe edgeconnect                           stable
+describe environment                           stable
+describe extension                             stable
+  --active-gate-groups                         stable
+  --assets                                     stable
+  --feature-set-metrics                        stable
+  --full                                       stable
+  --monitoring-configuration-schema            stable
+  --no-fluff                                   stable
+  --version                                    stable
+describe extension-config                      stable
+  --config-id                                  stable
+describe feature-management                    development  (opt-in key: feature-management)
+  --project                                    development
+describe feature-management context-attribute  development
+describe feature-management feature            development
+describe feature-management feature-targeting  development
+  --stage                                      development
+describe feature-management override           development
+describe feature-management project            development
+describe feature-management release-stage      development
+describe function                              stable
+describe gcp                                   stable
+describe gcp connection                        stable
+describe gcp monitoring                        stable
+describe group                                 stable
+describe hub-extension                         stable
+describe intent                                stable
+describe license                               stable
+describe lookup                                stable
+describe notebook                              stable
+describe scheduling-rule                       stable
+describe segment                               stable
+describe settings                              stable
+  --admin-access                               experimental  since 0.49.0  (declared)
+describe settings-schema                       stable
+describe slo                                   stable
+describe trash                                 stable
+describe user                                  stable
+describe workflow                              stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+describe workflow-execution                    stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+diff                                           stable
+  --color                                      stable
+  --context-lines                              stable  (declared)
+  --file                                       stable
+  --format                                     stable
+  --ignore-metadata                            stable
+  --ignore-order                               stable
+  --quiet                                      stable
+  --semantic                                   stable
+  --side-by-side                               stable
+disable                                        stable
+disable aws                                    stable
+disable aws monitoring                         stable
+  --dry-run                                    stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+disable azure                                  stable
+disable azure monitoring                       stable
+  --dry-run                                    stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+disable gcp                                    stable
+disable gcp monitoring                         stable
+  --dry-run                                    stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+doctor                                         stable
+download                                       stable
+download extension                             stable
+  --version                                    stable
+edit                                           stable
+edit anomaly-detector                          stable
+edit aws                                       stable
+edit aws monitoring                            stable
+  --format                                     stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+edit azure                                     stable
+edit azure monitoring                          stable
+  --format                                     stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+edit dashboard                                 stable
+  --create-snapshot                            stable
+  --format                                     stable
+  --snapshot-description                       stable
+edit document                                  stable
+  --create-snapshot                            stable
+  --format                                     stable
+  --snapshot-description                       stable
+edit gcp                                       stable
+edit gcp monitoring                            stable
+  --format                                     stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+edit notebook                                  stable
+  --create-snapshot                            stable
+  --format                                     stable
+  --snapshot-description                       stable
+edit segment                                   stable
+  --format                                     stable
+edit settings                                  stable
+  --admin-access                               experimental  since 0.49.0  (declared)
+  --format                                     stable
+  --validate-only                              stable
+edit workflow                                  stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --format                                     stable
+enable                                         stable
+enable aws                                     stable
+enable aws monitoring                          stable
+  --dry-run                                    stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+  --role-arn                                   experimental  since 0.48.0  (declared)
+enable azure                                   stable
+enable azure monitoring                        stable
+  --application-id                             experimental  since 0.48.0  (declared)
+  --directory-id                               experimental  since 0.48.0  (declared)
+  --dry-run                                    stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+enable gcp                                     stable
+enable gcp monitoring                          stable
+  --dry-run                                    stable
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+  --service-account-id                         experimental  since 0.48.0  (declared)
+exec                                           stable
+exec analyzer                                  stable
+  --file                                       stable
+  --input                                      stable
+  --no-wait                                    stable  (declared)
+  --precision                                  experimental  since 0.42.0  (declared)
+  --query                                      stable
+  --series                                     experimental  since 0.42.0  (declared)
+  --timeout                                    experimental  since 0.39.0  (declared)
+  --validate                                   stable
+exec api                                       stable
+  --data                                       stable
+  --dry-run                                    stable
+  --header                                     stable
+  --method                                     stable
+exec copilot                                   stable
+  --chat-context                               stable  (declared)
+  --file                                       stable
+  --instruction                                stable
+  --no-docs                                    stable
+  --stream                                     stable
+exec copilot document-search                   stable
+  --collections                                stable
+  --exclude                                    stable
+exec copilot dql2nl                            stable
+  --file                                       stable
+exec copilot nl2dql                            stable
+  --file                                       stable
+exec function                                  stable
+  --code                                       stable
+  --data                                       stable
+  --defer                                      stable
+  --file                                       stable
+  --method                                     stable
+  --payload                                    stable
+  --sdk-major-versions                         stable  (declared)
+exec preview-processor                         stable
+  --config-id                                  stable
+  --file                                       stable
+exec profiling                                 experimental  since 0.47.0
+exec profiling allocations                     experimental  since 0.47.0
+  --app-only                                   experimental
+  --default-timeframe-end                      experimental
+  --default-timeframe-start                    experimental
+  --limit                                      experimental
+  --raw                                        experimental
+  --survivors-only                             experimental
+exec profiling hotspots                        experimental  since 0.47.0
+  --app-only                                   experimental
+  --default-timeframe-end                      experimental
+  --default-timeframe-start                    experimental
+  --focus                                      experimental
+  --leaf-type                                  experimental
+  --limit                                      experimental
+  --raw                                        experimental
+  --show-waiting                               experimental
+  --sort                                       experimental
+  --state                                      experimental
+  --view                                       experimental
+exec slo                                       stable
+  --timeout                                    experimental  since 0.39.0  (declared)
+exec workflow                                  stable
+  --input                                      stable
+  --no-wait                                    stable  (declared)
+  --show-results                               stable
+  --timeout                                    stable
+find                                           stable
+find intents                                   stable
+  --data                                       stable
+  --data-file                                  stable
+  --limit                                      stable
+get                                            stable
+  --fields                                     experimental  since 0.40.0  (declared)
+  --limit                                      experimental  since 0.40.0  (declared)
+get actions                                    development  (opt-in key: actions)
+  --app                                        development
+  --filter                                     development
+  --name                                       development
+get analyzers                                  stable
+  --filter                                     stable
+get anomaly-detectors                          stable
+  --enabled                                    stable
+get apis                                       stable
+  --ops-count                                  stable
+  --uncovered                                  stable
+get apps                                       stable
+get aws                                        stable
+get aws connections                            stable
+get aws monitoring-configs                     stable
+get aws monitoring-feature-sets                stable
+get aws monitoring-regions                     stable
+get azure                                      stable
+get azure connections                          stable
+get azure monitoring-configs                   stable
+get azure monitoring-feature-sets              stable
+get azure monitoring-locations                 stable
+get breakpoints                                experimental  since 0.39.0
+get buckets                                    stable
+get copilot-skills                             stable
+get dashboards                                 stable
+  --add-fields                                 stable
+  --admin-access                               stable
+  --filter                                     stable
+  --interval                                   stable
+  --mine                                       stable
+  --name                                       stable
+  --sort                                       stable
+  --watch                                      stable
+  --watch-only                                 stable
+get documents                                  stable
+  --add-fields                                 stable
+  --admin-access                               stable
+  --filter                                     stable
+  --interval                                   stable
+  --mine                                       stable
+  --name                                       stable
+  --sort                                       stable
+  --type                                       stable
+  --types                                      stable
+  --watch                                      stable
+  --watch-only                                 stable
+get edgeconnects                               stable
+get environment                                stable
+get extension-configs                          stable
+  --config-id                                  stable
+  --version                                    stable
+get extensions                                 stable
+  --name                                       stable
+get feature-management                         development  (opt-in key: feature-management)
+  --project                                    development
+get feature-management context-attributes      development
+get feature-management feature-targeting       development
+  --stage                                      development
+get feature-management features                development
+get feature-management overrides               development
+get feature-management projects                development
+get feature-management release-stages          development
+get feature-management sdk-keys                development
+  --reveal                                     development
+  --stage                                      development
+  --type                                       development
+get functions                                  stable
+  --app                                        stable
+get gcp                                        stable
+get gcp connections                            stable
+get gcp connections principal                  stable
+get gcp monitoring-configs                     stable
+get gcp monitoring-feature-sets                stable
+get gcp monitoring-locations                   stable
+get groups                                     stable
+  --search                                     stable  (declared)
+get hub-extension-releases                     stable
+get hub-extensions                             stable
+  --search                                     stable  (declared)
+get intents                                    stable
+  --app                                        stable
+get license                                    stable
+get license-settings                           stable
+get lookups                                    stable
+get notebooks                                  stable
+  --add-fields                                 stable
+  --admin-access                               stable
+  --filter                                     stable
+  --interval                                   stable
+  --mine                                       stable
+  --name                                       stable
+  --sort                                       stable
+  --watch                                      stable
+  --watch-only                                 stable
+get notifications                              stable
+  --type                                       stable
+get runtime-type-definitions                   experimental  since 0.49.0
+  --major-version                              experimental
+  --package-name                               experimental
+get scheduling-rules                           stable
+  --interval                                   stable
+  --limit                                      stable
+  --watch                                      stable
+  --watch-only                                 stable
+get sdk-versions                               stable
+get segments                                   stable
+get settings                                   stable
+  --admin-access                               experimental  since 0.49.0  (declared)
+  --schema                                     stable
+  --scope                                      stable
+get settings-schemas                           stable
+get slo-templates                              stable
+  --filter                                     stable
+get slos                                       stable
+  --filter                                     stable
+get snapshots                                  experimental  since 0.39.0
+  --decode-snapshots                           experimental
+  --default-timeframe-end                      experimental
+  --default-timeframe-start                    experimental
+  --limit                                      experimental
+  --max-result-records                         experimental
+  --metadata                                   experimental
+  --no-progress                                experimental
+get trash                                      stable
+  --deleted-after                              stable  deprecated 0.48.0 → remove 1.0.0, use `--deleted-since`
+  --deleted-before                             stable  deprecated 0.48.0 → remove 1.0.0, use `--deleted-until`
+  --deleted-by                                 stable
+  --deleted-since                              stable  (declared)
+  --deleted-until                              stable  (declared)
+  --interval                                   stable
+  --type                                       stable
+  --watch                                      stable
+  --watch-only                                 stable
+get users                                      stable
+  --search                                     stable  (declared)
+get workflow-execution-task-result             stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --task                                       stable
+get workflow-executions                        stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --limit                                      stable
+  --started-since                              stable
+  --started-until                              stable
+  --state                                      stable
+  --trigger                                    stable
+  --workflow                                   stable
+get workflows                                  stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --interval                                   stable
+  --limit                                      stable
+  --mine                                       stable
+  --search                                     stable  (declared)
+  --type                                       stable
+  --watch                                      stable
+  --watch-only                                 stable
+history                                        stable
+history dashboard                              stable
+history document                               stable
+history notebook                               stable
+history workflow                               stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+inspect                                        stable
+  --fields                                     stable
+  --head                                       stable
+  --limit                                      stable
+  --list                                       stable
+  --offset                                     stable
+  --page                                       stable
+  --sample                                     stable
+  --schema                                     stable
+  --spill                                      stable
+  --spill-format                               stable
+  --spill-threshold                            stable
+  --spill-to                                   stable
+  --stats                                      stable
+  --tail                                       stable
+inventory                                      experimental  since 0.39.0
+  --budget-queries                             experimental
+  --budget-seconds                             experimental
+  --definitions                                experimental
+  --max-result-bytes                           experimental
+  --no-builtin-definitions                     experimental
+  --scan-limit-gbytes                          experimental
+inventory arrivals                             experimental
+  --budget-queries                             experimental
+  --budget-seconds                             experimental
+  --definitions                                experimental
+  --max-result-bytes                           experimental
+  --no-builtin-definitions                     experimental
+  --no-sample                                  experimental
+  --require                                    experimental
+  --scan-limit-gbytes                          experimental
+  --scope                                      experimental
+  --signals                                    experimental
+  --since                                      experimental
+  --stale-after                                experimental
+logs                                           stable
+logs workflow-execution                        stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --all                                        stable
+  --follow                                     experimental  since 0.39.0  (declared)
+  --task                                       stable
+  --tasks                                      stable
+open                                           stable
+open intent                                    stable
+  --browser                                    stable
+  --data                                       stable
+  --data-file                                  stable
+plugin                                         stable
+plugin list                                    stable
+query                                          stable
+  --client-context                             stable
+  --compact                                    experimental  since 0.40.0  (declared)
+  --decode-snapshots                           experimental  since 0.39.0  (declared)
+  --default-sampling-ratio                     stable
+  --default-scan-limit-gbytes                  stable
+  --default-timeframe-end                      stable
+  --default-timeframe-start                    stable
+  --dql                                        stable
+  --enable-preview                             stable
+  --enforce-query-consumption-limit            stable
+  --fetch-timeout-seconds                      stable
+  --file                                       stable
+  --fullscreen                                 stable
+  --height                                     stable
+  --include-contributions                      stable
+  --include-types                              stable
+  --interval                                   stable
+  --live                                       stable
+  --locale                                     stable
+  --max-field-chars                            experimental  since 0.40.0  (declared)
+  --max-output-bytes                           experimental  since 0.40.0  (declared)
+  --max-output-tokens                          experimental  since 0.40.0  (declared)
+  --max-result-bytes                           stable
+  --max-result-records                         stable
+  --metadata                                   stable
+  --no-progress                                stable
+  --no-query-limits                            stable
+  --precision                                  experimental  since 0.40.0  (declared)
+  --segment                                    stable
+  --segment-var                                stable
+  --segments-file                              stable
+  --series                                     experimental  since 0.40.0  (declared)
+  --set                                        stable
+  --spill                                      stable
+  --spill-format                               stable
+  --spill-threshold                            stable
+  --spill-to                                   stable
+  --timezone                                   stable
+  --typed                                      stable
+  --width                                      stable
+restore                                        stable
+restore dashboard                              stable
+  --dry-run                                    stable
+  --yes                                        stable  (declared)
+restore document                               stable
+  --dry-run                                    stable
+  --yes                                        stable  (declared)
+restore notebook                               stable
+  --dry-run                                    stable
+  --yes                                        stable  (declared)
+restore trash                                  stable
+  --dry-run                                    stable
+  --force                                      stable
+  --new-name                                   stable
+  --yes                                        stable  (declared)
+restore workflow                               stable
+  --admin-access                               experimental  since 0.48.0  (declared)
+  --dry-run                                    stable
+  --yes                                        stable  (declared)
+serve                                          development  (opt-in key: serve)
+serve http                                     development
+  --addr                                       development
+  --idle-timeout                               development
+  --max-duration                               development
+  --max-queued                                 development
+  --max-request-bytes                          development
+  --read-timeout                               development
+  --write-timeout                              development
+share                                          stable
+share dashboard                                stable
+  --access                                     stable
+  --dry-run                                    stable
+  --environment                                experimental  since 0.46.0  (declared)
+  --group                                      stable
+  --no-notify                                  experimental  since 0.40.0  (declared)
+  --user                                       stable
+share document                                 stable
+  --access                                     stable
+  --dry-run                                    stable
+  --environment                                experimental  since 0.46.0  (declared)
+  --group                                      stable
+  --no-notify                                  experimental  since 0.40.0  (declared)
+  --user                                       stable
+share notebook                                 stable
+  --access                                     stable
+  --dry-run                                    stable
+  --environment                                experimental  since 0.46.0  (declared)
+  --group                                      stable
+  --no-notify                                  experimental  since 0.40.0  (declared)
+  --user                                       stable
+skills                                         stable
+skills install                                 stable
+  --cross-client                               stable
+  --for                                        stable
+  --force                                      stable
+  --global                                     stable
+  --list                                       stable
+skills status                                  stable
+  --for                                        stable
+skills uninstall                               stable
+  --cross-client                               stable
+  --for                                        stable
+token-scopes                                   stable
+translate                                      stable
+translate classic-pipelines                    stable
+  --include-sample-data                        stable
+  --skip-builtin-processing-rules              stable
+  --skip-disabled-rules                        stable
+translate lql-to-dql                           stable
+  --file                                       stable
+unshare                                        stable
+unshare dashboard                              stable
+  --access                                     stable
+  --all                                        stable
+  --dry-run                                    stable
+  --environment                                experimental  since 0.46.0  (declared)
+  --group                                      stable
+  --user                                       stable
+unshare document                               stable
+  --access                                     stable
+  --all                                        stable
+  --dry-run                                    stable
+  --environment                                experimental  since 0.46.0  (declared)
+  --group                                      stable
+  --user                                       stable
+unshare notebook                               stable
+  --access                                     stable
+  --all                                        stable
+  --dry-run                                    stable
+  --environment                                experimental  since 0.46.0  (declared)
+  --group                                      stable
+  --user                                       stable
+update                                         stable
+update aws                                     stable
+update aws connection                          experimental  since 0.39.0
+  --dry-run                                    experimental
+  --role-arn                                   experimental  since 0.48.0  (declared)
+update aws monitoring                          stable
+  --dry-run                                    stable
+  --feature-sets                               experimental  since 0.48.0  (declared)
+  --name                                       stable  deprecated 0.48.0 → remove 0.50.0, use `positional <id-or-name>`
+  --regions                                    stable
+update azure                                   stable
+update azure connection                        experimental  since 0.39.0
+  --application-id                             experimental  since 0.48.0  (declared)
+  --client-secret                              experimental  since 0.48.0  (declared)
+  --directory-id                               experimental  since 0.48.0  (declared)
+  --dry-run                                    experimental
+update azure monitoring                        experimental  since 0.39.0
+  --dry-run                                    experimental
+  --feature-sets                               experimental  since 0.48.0  (declared)
+  --locations                                  experimental  since 0.48.0  (declared)
+update breakpoint                              experimental  since 0.39.0
+  --condition                                  experimental
+  --dry-run                                    experimental
+  --enabled                                    experimental
+  --filters                                    experimental
+  --log-message                                experimental
+  --yes                                        experimental
+update document                                stable
+  --create-snapshot                            stable
+  --dry-run                                    stable
+  --file                                       stable
+  --id                                         stable
+  --label                                      stable
+  --set                                        stable
+  --show-diff                                  stable
+  --snapshot-description                       stable
+  --type                                       stable
+update extension                               stable
+  --dry-run                                    stable
+  --hub-latest                                 stable
+  --latest                                     stable
+  --version                                    stable
+  --with-configurations                        stable
+update extensions                              stable
+  --all                                        stable
+  --dry-run                                    stable
+  --hub-latest                                 stable
+  --latest                                     stable
+  --with-configurations                        stable
+update gcp                                     stable
+update gcp connection                          experimental  since 0.39.0
+  --dry-run                                    experimental
+  --service-account-id                         experimental  since 0.48.0  (declared)
+update gcp monitoring                          experimental  since 0.39.0
+  --dry-run                                    experimental
+  --feature-sets                               experimental  since 0.48.0  (declared)
+  --locations                                  experimental  since 0.48.0  (declared)
+update settings                                stable
+usage                                          experimental  since 0.43.0
+  --all-contexts                               experimental
+usage reset                                    experimental  since 0.43.0
+  --all-contexts                               experimental
+  --yes                                        experimental
+verify                                         stable
+verify analyzer                                stable
+  --file                                       stable
+  --input                                      stable
+  --query                                      stable
+verify openpipeline-dql-processor              stable
+  --config-id                                  stable
+  --file                                       stable
+verify openpipeline-matcher                    stable
+  --config-id                                  stable
+  --file                                       stable
+  --stage                                      stable  (declared)
+verify query                                   stable
+  --canonical                                  stable
+  --client-context                             stable
+  --fail-on-warn                               stable
+  --file                                       stable
+  --locale                                     stable
+  --set                                        stable
+  --timezone                                   stable
+version                                        stable
+wait                                           stable
+wait query                                     stable
+  --backoff-multiplier                         stable
+  --default-sampling-ratio                     stable
+  --default-scan-limit-gbytes                  stable
+  --default-timeframe-end                      stable
+  --default-timeframe-start                    stable
+  --fetch-timeout-seconds                      stable
+  --file                                       stable
+  --for                                        stable
+  --initial-delay                              stable
+  --locale                                     stable
+  --max-attempts                               stable
+  --max-interval                               stable
+  --max-result-bytes                           stable
+  --max-result-records                         stable
+  --min-interval                               stable
+  --no-query-limits                            stable
+  --quiet                                      stable
+  --set                                        stable
+  --timeout                                    stable
+  --timezone                                   stable
 ```

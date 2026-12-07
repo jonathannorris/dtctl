@@ -22,6 +22,7 @@ import (
 	"github.com/Dynatrace/dtctl/pkg/resources/dqlprocessorverify"
 	"github.com/Dynatrace/dtctl/pkg/resources/edgeconnect"
 	"github.com/Dynatrace/dtctl/pkg/resources/extension"
+	"github.com/Dynatrace/dtctl/pkg/resources/featuremanagement"
 	"github.com/Dynatrace/dtctl/pkg/resources/gcpconnection"
 	"github.com/Dynatrace/dtctl/pkg/resources/gcpmonitoringconfig"
 	"github.com/Dynatrace/dtctl/pkg/resources/hub"
@@ -716,6 +717,52 @@ func TestGolden_ClaimEnvironmentShare(t *testing.T) {
 			}
 			assertGolden(t, "claim/environment-share-"+format, buf.String())
 		})
+	}
+}
+
+// nonJSONDocumentFixtures are documents whose content is not JSON: an image
+// (not UTF-8) and a Markdown note.
+func nonJSONDocumentFixtures() map[string]document.Document {
+	return map[string]document.Document{
+		"image": {
+			ID:          "5b0c1f9e-2d4a-4e7b-9c3d-0a1b2c3d4e5f",
+			Name:        "Architecture diagram",
+			Type:        "acme:image",
+			Owner:       "user-a@example.invalid",
+			IsPrivate:   true,
+			Created:     fixedTime,
+			Version:     2,
+			Modified:    fixedTime.Add(time.Hour),
+			Content:     []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"),
+			ContentType: "image/png",
+		},
+		"markdown": {
+			ID:          "8e1d2c3b-4a59-4f6e-8d7c-1b2a3c4d5e6f",
+			Name:        "Runbook",
+			Type:        "markdown",
+			Owner:       "user-a@example.invalid",
+			IsPrivate:   false,
+			Created:     fixedTime,
+			Version:     5,
+			Modified:    fixedTime.Add(2 * time.Hour),
+			Content:     []byte("# Runbook\n\nRestart the service:\n\n    systemctl restart example\n"),
+			ContentType: "text/markdown",
+		},
+	}
+}
+
+func TestGolden_GetNonJSONDocumentContent(t *testing.T) {
+	for kind, doc := range nonJSONDocumentFixtures() {
+		for _, format := range []string{"json", "yaml"} {
+			t.Run(kind+"-"+format, func(t *testing.T) {
+				var buf bytes.Buffer
+				printer := NewPrinterWithWriter(format, &buf)
+				if err := printer.Print(doc); err != nil {
+					t.Fatalf("Print failed: %v", err)
+				}
+				assertGolden(t, "get/document-"+kind+"-content-"+format, buf.String())
+			})
+		}
 	}
 }
 
@@ -1954,6 +2001,35 @@ func TestGolden_DescribeGCPMonitoring(t *testing.T) {
 				t.Fatalf("Print failed: %v", err)
 			}
 			assertGolden(t, "describe/gcp-monitoring-"+name, buf.String())
+		})
+	}
+}
+
+// A credential may carry no service account (the schema rejects an empty
+// one), and the key is then left out rather than printed as "". Mixed with a
+// credential that has one, TOON switches from tabular rows to list form.
+func TestGolden_DescribeGCPMonitoringCredentialWithoutServiceAccount(t *testing.T) {
+	gm := describeGCPMonitoringConfigFixture()
+	gm.Value.GoogleCloud.Credentials = append(gm.Value.GoogleCloud.Credentials, gcpmonitoringconfig.Credential{
+		Description:  "Credential without service account",
+		Enabled:      true,
+		ConnectionID: "gcp-conn-a4b5c6",
+	})
+
+	formats := map[string]string{
+		"json": "json",
+		"yaml": "yaml",
+		"toon": "toon",
+	}
+
+	for name, format := range formats {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printer := NewPrinterWithWriter(format, &buf)
+			if err := printer.Print(gm); err != nil {
+				t.Fatalf("Print failed: %v", err)
+			}
+			assertGolden(t, "describe/gcp-monitoring-no-service-account-"+name, buf.String())
 		})
 	}
 }
@@ -3587,5 +3663,330 @@ func TestGolden_GetAction(t *testing.T) {
 			}
 			assertGolden(t, "get/action-single-"+name, buf.String())
 		})
+	}
+}
+
+// runtimeTypeDefinitionsFixture models `get runtime-type-definitions`. The
+// default and wide views print the declaration text in cmd, so the printer
+// formats are the structured ones and csv, which the command sends through
+// PrintList so the fields become columns.
+func runtimeTypeDefinitionsFixture() appengine.RuntimeTypeDefinitions {
+	return appengine.RuntimeTypeDefinitions{
+		PackageName:     "@example/client-sample",
+		Version:         "2.1.0",
+		FileName:        "client-sample.d.ts",
+		TypeDefinitions: "declare module '@example/client-sample' {\n  export const sample: number;\n}\n",
+	}
+}
+
+func TestGolden_GetRuntimeTypeDefinitions(t *testing.T) {
+	defs := runtimeTypeDefinitionsFixture()
+	for _, format := range []string{"json", "yaml", "toon", "csv"} {
+		t.Run(format, func(t *testing.T) {
+			var buf bytes.Buffer
+			printer := NewPrinterWithWriter(format, &buf)
+			var err error
+			if format == "csv" {
+				err = printer.PrintList([]appengine.RuntimeTypeDefinitions{defs})
+			} else {
+				err = printer.Print(&defs)
+			}
+			if err != nil {
+				t.Fatalf("print failed: %v", err)
+			}
+			assertGolden(t, "get/runtime-type-definitions-"+format, buf.String())
+		})
+	}
+}
+
+// fmProjectFixtures returns Feature Management projects covering change
+// requests on and off, maintainers and none, and a resourceContext.
+func fmProjectFixtures() []featuremanagement.Project {
+	created := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	modified := time.Date(2026, 11, 3, 14, 30, 0, 0, time.UTC)
+	on, off := true, false
+	return []featuremanagement.Project{
+		{
+			Kind:                  featuremanagement.KindProject,
+			Key:                   "checkout",
+			Name:                  "Checkout",
+			Description:           "Flags for the checkout flow",
+			Owner:                 "00000000-0000-4000-8000-0000000000a1",
+			Maintainers:           []string{"00000000-0000-4000-8000-0000000000a2", "00000000-0000-4000-8000-0000000000a3"},
+			Settings:              featuremanagement.ProjectSettings{ChangeRequests: &featuremanagement.ChangeRequestSettings{Enabled: &on}},
+			ChangeRequestsDisplay: "on",
+			ModificationInfo: featuremanagement.ModificationInfo{
+				CreatedBy: "00000000-0000-4000-8000-0000000000a1", CreatedTime: created,
+				LastModifiedBy: "00000000-0000-4000-8000-0000000000a2", LastModifiedTime: modified,
+			},
+			LastModifiedDisplay: "2026-11-03 14:30:00",
+			ResourceContext:     &featuremanagement.ResourceContext{Operations: []string{"write", "delete"}},
+			Version:             4,
+		},
+		{
+			Kind:                  featuremanagement.KindProject,
+			Key:                   "payments",
+			Name:                  "Payments",
+			Owner:                 "00000000-0000-4000-8000-0000000000b1",
+			Maintainers:           []string{},
+			Settings:              featuremanagement.ProjectSettings{ChangeRequests: &featuremanagement.ChangeRequestSettings{Enabled: &off}},
+			ChangeRequestsDisplay: "off",
+			ModificationInfo: featuremanagement.ModificationInfo{
+				CreatedBy: "00000000-0000-4000-8000-0000000000b1", CreatedTime: created,
+				LastModifiedBy: "00000000-0000-4000-8000-0000000000b1", LastModifiedTime: created,
+			},
+			LastModifiedDisplay: "2026-10-01 08:00:00",
+			Version:             1,
+		},
+	}
+}
+
+func TestGolden_GetFMProjects(t *testing.T) {
+	projects := fmProjectFixtures()
+
+	formats := map[string]string{
+		"table": "table",
+		"wide":  "wide",
+		"json":  "json",
+		"yaml":  "yaml",
+		"csv":   "csv",
+		"toon":  "toon",
+	}
+
+	for name, format := range formats {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printer := NewPrinterWithWriter(format, &buf)
+			if err := printer.PrintList(projects); err != nil {
+				t.Fatalf("PrintList failed: %v", err)
+			}
+			assertGolden(t, "get/fm-projects-"+name, buf.String())
+		})
+	}
+}
+
+func TestGolden_DescribeFMProject(t *testing.T) {
+	p := fmProjectFixtures()[0]
+
+	formats := map[string]string{
+		"json": "json",
+		"yaml": "yaml",
+		"toon": "toon",
+	}
+
+	for name, format := range formats {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printer := NewPrinterWithWriter(format, &buf)
+			if err := printer.Print(&p); err != nil {
+				t.Fatalf("Print failed: %v", err)
+			}
+			assertGolden(t, "describe/fm-project-"+name, buf.String())
+		})
+	}
+}
+
+// fmGetFormats are the get formats a flat Feature Management resource prints
+// its own fields in.
+var fmGetFormats = []string{"table", "wide", "json", "yaml", "csv", "toon"}
+
+// assertFMGoldens snapshots a Feature Management list in every get format
+// and its first item in every structured describe format.
+func assertFMGoldens[T any](t *testing.T, name string, items []T) {
+	t.Helper()
+	assertFMGoldensIn(t, name, items, fmGetFormats)
+}
+
+// assertFMGoldensIn is assertFMGoldens for a resource whose tabular formats
+// print something else (rule rows, say), so only getFormats are its own.
+func assertFMGoldensIn[T any](t *testing.T, name string, items []T, getFormats []string) {
+	t.Helper()
+	assertFMGetGoldens(t, name, items, getFormats)
+	for _, format := range []string{"json", "yaml", "toon"} {
+		t.Run("describe/"+format, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := NewPrinterWithWriter(format, &buf).Print(&items[0]); err != nil {
+				t.Fatalf("Print failed: %v", err)
+			}
+			assertGolden(t, "describe/fm-"+name+"-"+format, buf.String())
+		})
+	}
+}
+
+// assertFMGetGoldens snapshots a Feature Management list in getFormats, for
+// a resource that has no describe command.
+func assertFMGetGoldens[T any](t *testing.T, name string, items []T, getFormats []string) {
+	t.Helper()
+	for _, format := range getFormats {
+		t.Run("get/"+format, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := NewPrinterWithWriter(format, &buf).PrintList(items); err != nil {
+				t.Fatalf("PrintList failed: %v", err)
+			}
+			assertGolden(t, "get/fm-"+name+"s-"+format, buf.String())
+		})
+	}
+}
+
+func TestGolden_FMReleaseStages(t *testing.T) {
+	created := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	modified := time.Date(2026, 11, 3, 14, 30, 0, 0, time.UTC)
+	on := true
+	mi := featuremanagement.ModificationInfo{
+		CreatedBy: "00000000-0000-4000-8000-0000000000a1", CreatedTime: created,
+		LastModifiedBy: "00000000-0000-4000-8000-0000000000a2", LastModifiedTime: modified,
+	}
+	assertFMGoldens(t, "release-stage", []featuremanagement.ReleaseStage{
+		{
+			Kind: featuremanagement.KindReleaseStage,
+			Key:  "production", Name: "Production", Description: "Customer-facing traffic",
+			Type: "PRODUCTION", Guarded: &on, GuardedDisplay: "on", DisplayOrder: 2, OrderDisplay: 1,
+			ModificationInfo: mi, LastModifiedDisplay: "2026-11-03 14:30:00",
+			ResourceContext: &featuremanagement.ResourceContext{Operations: []string{"write"}},
+			Version:         3,
+		},
+		{
+			Kind: featuremanagement.KindReleaseStage,
+			Key:  "development", Name: "Development", Type: "DEVELOPMENT", GuardedDisplay: "off", OrderDisplay: 1,
+			ModificationInfo: mi, LastModifiedDisplay: "2026-11-03 14:30:00", Version: 1,
+		},
+	})
+}
+
+func TestGolden_FMFeatures(t *testing.T) {
+	zero, one := 0, 1
+	mi := featuremanagement.ModificationInfo{
+		CreatedBy: "00000000-0000-4000-8000-0000000000a1", CreatedTime: time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC),
+		LastModifiedBy: "00000000-0000-4000-8000-0000000000a2", LastModifiedTime: time.Date(2026, 11, 3, 14, 30, 0, 0, time.UTC),
+	}
+	assertFMGoldens(t, "feature", []featuremanagement.Feature{
+		{
+			Kind:       featuremanagement.KindFeature,
+			ProjectKey: "checkout", Key: "new-checkout", Name: "New checkout", Description: "One-page checkout",
+			Variants: []featuremanagement.Variant{
+				{Key: "baseline", Name: "Baseline", DisplayOrder: &zero},
+				{Key: "variation-a", Name: "Variation A", DisplayOrder: &one},
+			},
+			VariantsDisplay: "baseline,variation-a",
+			Flags: []featuremanagement.FeatureFlag{
+				{Key: "enabled", Name: "enabled", Type: "BOOLEAN", Variants: map[string]any{"baseline": false, "variation-a": true}},
+				{Key: "button-color", Name: "Button color", Type: "STRING",
+					Variants: map[string]any{"baseline": "blue", "variation-a": "green"},
+					Schema:   map[string]any{"type": "ENUM", "values": []any{"blue", "green"}}},
+			},
+			FlagsDisplay: "2",
+			Owner:        "00000000-0000-4000-8000-0000000000a1", Maintainers: []string{},
+			ModificationInfo: mi, LastModifiedDisplay: "2026-11-03 14:30:00",
+			Status: "ACTIVE", Type: "RELEASE", Version: 5,
+		},
+		{
+			Kind:       featuremanagement.KindFeature,
+			ProjectKey: "checkout", Key: "kill-switch", Name: "Kill switch",
+			Variants: []featuremanagement.Variant{}, Flags: []featuremanagement.FeatureFlag{}, FlagsDisplay: "0",
+			Owner: "00000000-0000-4000-8000-0000000000b1", Maintainers: []string{},
+			ModificationInfo: mi, LastModifiedDisplay: "2026-11-03 14:30:00",
+			Status: "ARCHIVED", Type: "OPS", Version: 1,
+		},
+	})
+}
+
+// The structured formats of get and describe fm feature-targeting print the
+// API's targeting unchanged; the table view is a cmd golden.
+func TestGolden_FMFeatureTargeting(t *testing.T) {
+	mi := featuremanagement.ModificationInfo{
+		CreatedBy: "00000000-0000-4000-8000-0000000000a1", CreatedTime: time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC),
+		LastModifiedBy: "00000000-0000-4000-8000-0000000000a2", LastModifiedTime: time.Date(2026, 11, 3, 14, 30, 0, 0, time.UTC),
+	}
+	assertFMGoldensIn(t, "feature-targeting", featuremanagement.TargetingDocuments([]featuremanagement.FeatureTargeting{
+		{
+			ProjectKey: "checkout", FeatureKey: "new-checkout", ReleaseStageKey: "production", Enabled: true, Version: 6,
+			Targeting: featuremanagement.Targeting{Rules: []featuremanagement.TargetingRule{
+				{ID: "6f1c2b9e-0000-4000-8000-000000000001",
+					Serve: []featuremanagement.VariantDistribution{{VariantKey: "variation-a", Percentage: 100}},
+					Conditions: []featuremanagement.TargetingCondition{
+						{ValueType: "STRING", ContextKey: "targetingKey", Operator: "IS", Values: []any{"user-1", "user-2"}},
+						{ValueType: "DATE_TIME", ContextKey: "signup.date", Operator: "AFTER", Values: []any{"1767225600"}},
+					}},
+				{ID: "a93d07e1-0000-4000-8000-000000000002", Name: "Everyone else", BucketingKey: "account.id",
+					Serve: []featuremanagement.VariantDistribution{{VariantKey: "baseline", Percentage: 50}, {VariantKey: "variation-a", Percentage: 50}},
+					Rollout: &featuremanagement.Rollout{Steps: []featuremanagement.RolloutStep{
+						{EffectiveTime: time.Date(2026, 11, 24, 21, 0, 0, 0, time.UTC), Percentage: 10},
+						{EffectiveTime: time.Date(2026, 11, 25, 21, 0, 0, 0, time.UTC), Percentage: 100, Transition: "LINEAR"},
+					}}},
+			}},
+			ModificationInfo: mi,
+		},
+		{
+			ProjectKey: "checkout", FeatureKey: "new-checkout", ReleaseStageKey: "development", Version: 1,
+			Targeting: featuremanagement.Targeting{Rules: []featuremanagement.TargetingRule{}}, ModificationInfo: mi,
+		},
+	}), []string{"json", "yaml", "toon"})
+}
+
+func TestGolden_FMContextAttributes(t *testing.T) {
+	three := 3
+	mi := featuremanagement.ModificationInfo{
+		CreatedBy: "00000000-0000-4000-8000-0000000000a1", CreatedTime: time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC),
+		LastModifiedBy: "00000000-0000-4000-8000-0000000000a2", LastModifiedTime: time.Date(2026, 11, 3, 14, 30, 0, 0, time.UTC),
+	}
+	assertFMGoldens(t, "context-attribute", []featuremanagement.ContextAttribute{
+		{
+			Kind: featuremanagement.KindContextAttribute,
+			Key:  "plan-tier", Name: "Plan tier", Description: "Customer plan tier", Schema: `{"type":"string"}`,
+			Type: "STRING", ContextKey: "plan.tier", ProjectKey: "checkout", ModificationInfo: mi, Version: 2,
+			UsageCount: &three, UsagesDisplay: "3", BuiltInDisplay: "no", LastModifiedDisplay: "2026-11-03 14:30:00",
+		},
+		{
+			Kind: featuremanagement.KindContextAttribute,
+			Key:  "targeting-key", Name: "Targeting key", Schema: `{"type":"string"}`,
+			Type: "STRING", ContextKey: "targetingKey", ProjectKey: "checkout", ModificationInfo: mi, Version: 1,
+			BuiltIn: true, UsagesDisplay: "-", BuiltInDisplay: "yes", LastModifiedDisplay: "2026-11-03 14:30:00",
+		},
+	})
+}
+
+// SDK keys print masked values by default: the public identifier, never the secret.
+func TestGolden_FMSDKKeys(t *testing.T) {
+	one := 1
+	mi := &featuremanagement.ModificationInfo{
+		CreatedBy: "00000000-0000-4000-8000-0000000000a1", CreatedTime: time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC),
+		LastModifiedBy: "00000000-0000-4000-8000-0000000000a1", LastModifiedTime: time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC),
+	}
+	assertFMGetGoldens(t, "sdk-key", []featuremanagement.SDKKey{
+		{Kind: featuremanagement.KindSDKKey, ReleaseStageKey: "production", SDKKey: "dt01.server_us_Abcdefghij.********", Type: "server", ModificationInfo: mi,
+			CreatedDisplay: "2026-10-01 08:00:00", CreatedByDisplay: mi.CreatedBy, Version: &one},
+		{Kind: featuremanagement.KindSDKKey, ReleaseStageKey: "staging", SDKKey: "dt01.web_us_Klmnopqrst.********", Type: "web", CreatedDisplay: "-"},
+	}, fmGetFormats)
+}
+
+// The structured formats of the override commands print the API's
+// overrides; the table views are cmd goldens.
+func TestGolden_FMOverrides(t *testing.T) {
+	items := []featuremanagement.FeatureMyOverrides{
+		{FeatureKey: "new-checkout", FeatureName: "New checkout", Overrides: []featuremanagement.ReleaseStageMyOverride{
+			{ReleaseStageKey: "development", ReleaseStageName: "Development", VariantKey: "variation-a", VariantName: "Variation A"}}},
+	}
+	structured := []string{"json", "yaml", "toon"}
+	assertFMGetGoldens(t, "override", featuremanagement.ProjectOverrideDocuments(items), structured)
+
+	on := "variation-a"
+	at := time.Date(2026, 11, 3, 14, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		v    any
+	}{
+		{"fm-override-feature", &featuremanagement.FeatureOverrides{Kind: featuremanagement.KindOverride, FeatureKey: "new-checkout", Overrides: []featuremanagement.MyOverride{
+			{ReleaseStageKey: "development", VariantKey: &on, LastModifiedTime: &at}, {ReleaseStageKey: "production"}}}},
+		{"fm-overrides-summary", &featuremanagement.OverridesSummary{Kind: featuremanagement.KindOverride, TargetingKeys: []string{"user-1"}, Items: items}},
+	} {
+		for _, format := range structured {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				var buf bytes.Buffer
+				if err := NewPrinterWithWriter(format, &buf).Print(tc.v); err != nil {
+					t.Fatalf("Print failed: %v", err)
+				}
+				assertGolden(t, "describe/"+tc.name+"-"+format, buf.String())
+			})
+		}
 	}
 }

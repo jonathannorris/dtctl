@@ -12,6 +12,8 @@
 
 `dtctl` is a CLI for **Dynatrace SaaS**. Manage workflows, dashboards, queries, and more from your terminal or let AI agents do it for you. Its predictable verb-noun syntax (inspired by `kubectl`) makes it easy for both humans and AI agents to operate.
 
+> **Supported platform**: dtctl supports Dynatrace SaaS on Grail (Gen3) only, with environment URLs like `https://<environment-id>.apps.dynatrace.com`. Dynatrace Managed and classic (non-platform) environments are not supported; dtctl warns when pointed at a Managed URL.
+>
 > Looking for something else? [dtmgd](https://github.com/dynatrace-oss/dtmgd) covers Dynatrace Managed, and [dtwiz](https://github.com/dynatrace-oss/dtwiz) helps with Dynatrace setup and onboarding.
 
 ```bash
@@ -119,6 +121,36 @@ cp -r skills/dtctl ~/.agents/skills/   # Cross-client (any agent)
 ```
 
 Compatible with GitHub Copilot, Claude Code, OpenAI Codex CLI, Cursor, Kiro, Junie, OpenCode, OpenClaw, and other [Agent Skills](https://agentskills.io)-compatible tools. See the **[AI Agent Mode docs](docs/AGENT_MODE.md)** for details on the structured JSON envelope and agent auto-detection.
+
+### Claude Code plugin
+
+Each release also has a `dtctl-plugin.zip` asset: a [Claude Code plugin](https://code.claude.com/docs/en/plugins) with the `dtctl` binary for Windows (amd64), Linux and macOS and the `dtctl` skill. Claude Code puts the plugin's `bin/` on the `PATH` of its shell tools and updates an installed plugin (binary and skill together) when a release has a new version. To install it, list the latest release asset in a [plugin marketplace](https://code.claude.com/docs/en/plugin-marketplaces) (`.claude-plugin/marketplace.json`):
+
+```json
+{
+  "name": "dtctl",
+  "source": {
+    "source": "archive",
+    "url": "https://github.com/Dynatrace/dtctl/releases/latest/download/dtctl-plugin.zip"
+  }
+}
+```
+
+and run `claude plugin install dtctl@<marketplace>`.
+
+- **Size:** the plugin carries the binaries of all five platforms, so each update downloads about five times the size of a single release archive.
+- **Windows on Arm** runs the amd64 `dtctl.exe` under x64 emulation; there is no native arm64 binary in the plugin.
+- **Shadowing:** a `dtctl` earlier on your `PATH` (for example from Homebrew) wins over the plugin's one. The skill runs `dtctl version` first, so a stale binary shows up there.
+- **Verify** the asset like the other release files, with its Sigstore bundle:
+
+  ```bash
+  cosign verify-blob dtctl-plugin.zip \
+    --bundle dtctl-plugin.zip.sigstore.json \
+    --certificate-identity-regexp '^https://github.com/Dynatrace/dtctl/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  ```
+
+  or compare it with `dtctl-plugin.zip.sha256`.
 
 ### Dynatrace domain skills
 

@@ -48,6 +48,24 @@ type (
 	QueryStateError       = sdkquery.StateError
 )
 
+// QueryInterruptedError reports a query that its context ended before it
+// finished: Ctrl-C, a deadline, or an embedding caller that went away. It
+// wraps the context's error, so errors.Is(err, context.Canceled) and
+// errors.Is(err, context.DeadlineExceeded) see through it. It is distinct from
+// a QueryStateError in state CANCELLED, which the server reports.
+type QueryInterruptedError struct {
+	Err error
+}
+
+func (e *QueryInterruptedError) Error() string {
+	if errors.Is(e.Err, context.DeadlineExceeded) {
+		return "query cancelled: the deadline was reached before it finished"
+	}
+	return "query cancelled before it finished"
+}
+
+func (e *QueryInterruptedError) Unwrap() error { return e.Err }
+
 // DQLExecutor handles DQL query execution
 type DQLExecutor struct {
 	client         *client.Client
@@ -371,6 +389,8 @@ func (e *DQLExecutor) ExecuteWithOptions(query string, opts DQLExecuteOptions) e
 
 // ExecuteWithContext executes a DQL query with a cancellable context and prints the results.
 func (e *DQLExecutor) ExecuteWithContext(ctx context.Context, query string, opts DQLExecuteOptions) error {
+	opts = envelopeFormat(opts)
+
 	// When the destination takes rows one at a time, decode them straight into
 	// it instead of holding the whole result (see dql_stream.go). A small result
 	// still takes the buffered path below, byte for byte.
@@ -382,10 +402,28 @@ func (e *DQLExecutor) ExecuteWithContext(ctx context.Context, query string, opts
 	if err != nil {
 		return err
 	}
-	if result == nil {
-		return nil // context was cancelled; message already printed to stderr
-	}
 	return e.printResults(query, result, opts)
+}
+
+// envelopeFormat keeps agent mode inside the envelope. An -o format the
+// envelope cannot carry (csv, yaml, table, jsonl, parquet, the charts) used to
+// skip the envelope and print the bare format; agent mode now encodes the
+// result as JSON instead and records the same warning `get` gives in
+// context.warnings, on whichever envelope the query ends up printing.
+func envelopeFormat(opts DQLExecuteOptions) DQLExecuteOptions {
+	if !opts.AgentMode || output.IsEnvelopeFormat(opts.OutputFormat) {
+		return opts
+	}
+	warning := output.UnsupportedEnvelopeFormatWarning(opts.OutputFormat)
+	opts.OutputFormat = "json"
+	decorate := opts.Decorate
+	opts.Decorate = func(ctx *output.ResponseContext, result *DQLQueryResponse, records []map[string]interface{}) {
+		ctx.Warnings = append(ctx.Warnings, warning)
+		if decorate != nil {
+			decorate(ctx, result, records)
+		}
+	}
+	return opts
 }
 
 // ExecuteQuery executes a DQL query and returns the raw result
@@ -400,7 +438,8 @@ func (e *DQLExecutor) ExecuteQueryWithOptions(query string, opts DQLExecuteOptio
 
 // ExecuteQueryWithContext executes a DQL query with a cancellable context.
 // If ctx is cancelled while the query is polling, a best-effort cancel request is sent
-// to the Grail backend before returning.
+// to the Grail backend before returning, and the error is a *QueryInterruptedError
+// that wraps ctx.Err().
 func (e *DQLExecutor) ExecuteQueryWithContext(ctx context.Context, query string, opts DQLExecuteOptions) (*DQLQueryResponse, error) {
 	return e.runQuery(ctx, query, opts, nil)
 }
@@ -477,16 +516,19 @@ func (e *DQLExecutor) runQuery(ctx context.Context, query string, opts DQLExecut
 		// error hints). Stop is idempotent; the defer remains a safety net.
 		drawing := reporter.Drawing()
 		reporter.Stop()
-		// If context was cancelled, print cancellation message. When the reporter
-		// was drawing, Stop() above already cleared the line, so no leading
-		// newline is needed. When it was not (--no-progress, --plain, non-TTY),
-		// emit one to separate the message from a shell's "^C" echo.
-		if ctx.Err() != nil {
-			if !drawing {
+		// If the context ended (Ctrl-C, a deadline, an embedding caller that
+		// went away), report that as an error so the command exits non-zero:
+		// a cancelled query must not read as one that returned nothing. When
+		// the reporter was drawing, Stop() above already cleared the line, so
+		// no leading newline is needed. When it was not (--no-progress, --plain,
+		// non-TTY) and the context was cancelled (a shell's Ctrl-C), emit one to
+		// separate the error from the "^C" echo; a deadline (an internal budget,
+		// a wait timeout) has no echo to separate from.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if !drawing && errors.Is(ctxErr, context.Canceled) {
 				fmt.Fprintln(e.errW())
 			}
-			fmt.Fprintln(e.errW(), "Query cancelled.")
-			return nil, nil
+			return nil, &QueryInterruptedError{Err: ctxErr}
 		}
 		// Enhance known error types with CLI-specific hints.
 		var qErr *QueryError

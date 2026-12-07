@@ -24,16 +24,18 @@ type APIError struct {
 	// Message is a human-readable error description.
 	Message string
 	// Details contains additional error information from the API response body.
+	// It is deliberately not part of Error(): the body is upstream-controlled
+	// text that callers must opt in to logging or showing (errors.As, then
+	// read Details).
 	Details string
 	// sentinel is the matching sentinel error, if any.
 	sentinel error
 }
 
-// Error implements the error interface.
+// Error implements the error interface. It returns the status and the short
+// message only; the raw response body in Details is never included, so logging
+// or returning the error cannot pass upstream-supplied text along.
 func (e *APIError) Error() string {
-	if e.Details != "" {
-		return fmt.Sprintf("API error (%d): %s - %s", e.StatusCode, e.Message, e.Details)
-	}
 	return fmt.Sprintf("API error (%d): %s", e.StatusCode, e.Message)
 }
 
@@ -72,4 +74,26 @@ func sentinelForStatus(code int) error {
 		}
 		return nil
 	}
+}
+
+// TimeoutError reports that an operation gave up because its time budget ran
+// out: a poll that never reached a terminal state, a lock that was never
+// released. It implements Timeout() like the standard library's timeout
+// errors (net.Error, os.ErrDeadlineExceeded), so a caller recognises every
+// kind of timeout by type rather than by the wording of the message, which
+// can quote a name or a value that merely contains the word.
+type TimeoutError struct {
+	// Message is the complete error text.
+	Message string
+}
+
+// Error implements the error interface.
+func (e *TimeoutError) Error() string { return e.Message }
+
+// Timeout reports true: the error is a timeout.
+func (e *TimeoutError) Timeout() bool { return true }
+
+// Timeoutf formats a [*TimeoutError] like fmt.Sprintf.
+func Timeoutf(format string, args ...any) error {
+	return &TimeoutError{Message: fmt.Sprintf(format, args...)}
 }

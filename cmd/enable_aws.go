@@ -31,20 +31,23 @@ func newEnableAWSMonitoringCmd() *cobra.Command {
 	var enableAWSMonitoringName string
 	var enableAWSMonitoringRoleArn string
 	c := &cobra.Command{
-		Use:     "monitoring [id]",
+		Use:     "monitoring [id-or-name]",
 		Aliases: []string{"monitoring-config"},
 		Short:   "Enable AWS monitoring configuration",
 		Long: `Enable an AWS monitoring configuration by optionally patching the linked connection's
-roleArn and then enabling the monitoring config in a single step.
+--role-arn and then enabling the monitoring config in a single step.
 
 Examples:
-  dtctl enable aws monitoring --name "my-aws" --roleArn arn:aws:iam::123456789012:role/DynatraceMonitoringRole
-  dtctl enable aws monitoring <id> --roleArn arn:aws:iam::123456789012:role/DynatraceMonitoringRole
-  dtctl enable aws monitoring --name "my-aws"`,
-		Args: cobra.MaximumNArgs(1),
+  dtctl enable aws monitoring "my-aws" --role-arn arn:aws:iam::123456789012:role/DynatraceMonitoringRole
+  dtctl enable aws monitoring <id> --role-arn arn:aws:iam::123456789012:role/DynatraceMonitoringRole
+  dtctl enable aws monitoring "my-aws"`,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectArgWithFlags(cmd, args, "name"); err != nil {
+				return err
+			}
 			if len(args) == 0 && enableAWSMonitoringName == "" {
-				return fmt.Errorf("provide monitoring config ID argument or --name")
+				return fmt.Errorf("provide the monitoring config ID or name as an argument")
 			}
 			if enableAWSMonitoringRoleArn != "" {
 				if err := awsconnection.ValidateRoleArn(enableAWSMonitoringRoleArn); err != nil {
@@ -161,9 +164,10 @@ Examples:
 			return nil
 		},
 	}
-	c.Flags().StringVar(&enableAWSMonitoringName, "name", "", "Monitoring config name/description (used when ID argument is not provided)")
-	c.Flags().StringVar(&enableAWSMonitoringRoleArn, "roleArn", "", "AWS IAM role ARN to set on the linked connection (optional)")
-	stability.MarkFlag(c, "roleArn", stability.Experimental, pre10Since)
+	c.Flags().StringVar(&enableAWSMonitoringName, "name", "", "Monitoring config name/description (deprecated: pass it as the argument)")
+	stability.DeprecateFlag(c, "name", monitoringNameSelectorDeprecation)
+	c.Flags().StringVar(&enableAWSMonitoringRoleArn, "role-arn", "", "AWS IAM role ARN to set on the linked connection (optional)")
+	stability.MarkFlag(c, "role-arn", stability.Experimental, cloudFlagsKebabSince)
 	stability.MarkStable(c)
 	return c
 }
@@ -171,8 +175,6 @@ Examples:
 func init() {
 	enableCmd.AddCommand(enableAWSProviderCmd)
 	enableAWSProviderCmd.AddCommand(enableAWSMonitoringCmd)
-	// Renamed to kebab-case in 1.0 (contrib breaking-changes/cloud-flags-kebab-case.md);
-	// the spelling aliases are removed outright.
 }
 
 // Declared stable: the invocation and output contract of these commands is

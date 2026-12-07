@@ -81,18 +81,18 @@ func NewClientFromConfig(cfg *Config, opts ...ClientOption) (*Client, error) {
 		// URL. Report the reference instead — an unset variable is the first
 		// thing a developer hits with a freshly cloned .dtctl.yaml.
 		if cfg.EnvironmentUnresolved(cfg.CurrentContext) {
-			return nil, fmt.Errorf(
+			return nil, &ConfigError{Err: fmt.Errorf(
 				"local config %q: context %q has environment %q, which did not resolve to a Dynatrace "+
 					"environment URL — the environment must be a literal URL, or a single variable "+
 					"reference holding the whole URL "+
 					"(e.g. environment: ${DT_ENVIRONMENT_URL} with "+
 					"DT_ENVIRONMENT_URL=https://abc12345.apps.dynatrace.com)",
-				cfg.LocalConfigPath(), cfg.CurrentContext, envURL)
+				cfg.LocalConfigPath(), cfg.CurrentContext, envURL)}
 		}
 		if err := urls.IsDynatraceEnvironmentOrigin(envURL); err != nil {
-			return nil, fmt.Errorf(
+			return nil, &ConfigError{Err: fmt.Errorf(
 				"local config %q: %w — use --config or DTCTL_CONFIG",
-				cfg.LocalConfigPath(), err)
+				cfg.LocalConfigPath(), err)}
 		}
 	}
 
@@ -224,6 +224,8 @@ const refreshWindow = 10 * time.Second
 // expired OAuth access token). The request is retried only when a genuinely
 // new token was obtained; static tokens and failed refreshes surface the
 // original 401. Safe for concurrent requests — one refresh serves them all.
+// A request whose context comes from httpclient.WithoutTokenRefresh is never
+// refreshed: it fails with its 401.
 //
 // resolve runs while tokenMu is held, so Token/SetToken and other 401
 // handling on this client block for its duration — bounded by the refresh
@@ -234,6 +236,9 @@ const refreshWindow = 10 * time.Second
 func (c *Client) EnableTokenRefresh(resolve func(rejected string) (string, error)) {
 	c.http.AddRetryCondition(func(r *resty.Response, err error) bool {
 		if err != nil || r == nil || r.StatusCode() != http.StatusUnauthorized {
+			return false
+		}
+		if r.Request != nil && !httpclient.TokenRefreshAllowed(r.Request.Context()) {
 			return false
 		}
 		c.tokenMu.Lock()
@@ -280,7 +285,8 @@ func isSensitiveHeader(name string) bool {
 // SetVerbosity sets the verbosity level for logging
 // Level 0: normal (no debug output)
 // Level 1: show request/response summary
-// Level 2+: show full request/response details (sensitive headers always redacted)
+// Level 2+: show full request/response details (sensitive headers always
+// redacted, and SDK key secrets in URLs and bodies; see httpclient.RedactSecrets)
 func (c *Client) SetVerbosity(level int) {
 	if level <= 0 {
 		return
@@ -289,7 +295,7 @@ func (c *Client) SetVerbosity(level int) {
 	c.http.SetPreRequestHook(func(client *resty.Client, req *http.Request) error {
 		var sb strings.Builder
 		sb.WriteString("===> REQUEST <===\n")
-		sb.WriteString(fmt.Sprintf("%s %s\n", req.Method, req.URL))
+		sb.WriteString(fmt.Sprintf("%s %s\n", req.Method, httpclient.RedactSecrets(req.URL.String())))
 		if level >= 2 {
 			sb.WriteString("HEADERS:\n")
 			for k, v := range req.Header {
@@ -300,7 +306,7 @@ func (c *Client) SetVerbosity(level int) {
 				}
 			}
 			if bodyText := readRequestBodyForDebug(req); bodyText != "" {
-				sb.WriteString(fmt.Sprintf("BODY:\n%s\n", bodyText))
+				sb.WriteString(fmt.Sprintf("BODY:\n%s\n", httpclient.RedactSecrets(bodyText)))
 			}
 		}
 		fmt.Fprint(os.Stderr, sb.String())
@@ -321,7 +327,7 @@ func (c *Client) SetVerbosity(level int) {
 					sb.WriteString(fmt.Sprintf("    %s: %s\n", k, strings.Join(v, ", ")))
 				}
 			}
-			sb.WriteString(fmt.Sprintf("BODY:\n%s\n", resp.String()))
+			sb.WriteString(fmt.Sprintf("BODY:\n%s\n", httpclient.RedactSecrets(resp.String())))
 		}
 		fmt.Fprint(os.Stderr, sb.String())
 		return nil

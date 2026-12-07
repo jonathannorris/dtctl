@@ -30,7 +30,7 @@ func (a *Applier) resolveSettings(handler *settings.Handler, data []byte) (*sett
 		return nil, fmt.Errorf("failed to parse settings JSON: %w", err)
 	}
 
-	// Extract fields - handle both camelCase (API format) and lowercase (YAML keys).
+	// Extract fields - handle both camelCase (API format) and lowercase (YAML saved before 1.0).
 	// Also accept "id" as a final fallback so that the --id CLI flag (which injects
 	// doc["id"] via injectID) works for settings objects the same way it does for
 	// other resource types. See https://github.com/Dynatrace/dtctl/issues/255
@@ -86,8 +86,10 @@ func (a *Applier) resolveSettings(handler *settings.Handler, data []byte) (*sett
 }
 
 // applySettings applies a settings object resource
-func (a *Applier) applySettings(data []byte) (ApplyResult, error) {
-	handler := settings.NewHandler(a.client)
+func (a *Applier) applySettings(data []byte, opts ApplyOptions) (ApplyResult, error) {
+	// The existence lookup must carry admin access too: without it, another
+	// user's object is a 403 or reads as missing, never an update.
+	handler := settings.NewHandler(a.client).WithAdminAccess(opts.AdminAccess)
 
 	plan, err := a.resolveSettings(handler, data)
 	if err != nil {
@@ -149,8 +151,8 @@ func (a *Applier) applySettings(data []byte) (ApplyResult, error) {
 // names no existing object is a create, and fails when the payload lacks the
 // schemaId and scope a create needs. See
 // https://github.com/Dynatrace/dtctl/issues/521
-func (a *Applier) dryRunSettings(doc map[string]interface{}, data []byte) (ApplyResult, error) {
-	plan, err := a.resolveSettings(settings.NewHandler(a.client), data)
+func (a *Applier) dryRunSettings(doc map[string]interface{}, data []byte, opts ApplyOptions) (ApplyResult, error) {
+	plan, err := a.resolveSettings(settings.NewHandler(a.client).WithAdminAccess(opts.AdminAccess), data)
 	if err != nil {
 		return nil, err
 	}

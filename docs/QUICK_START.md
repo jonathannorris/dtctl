@@ -3,6 +3,8 @@
 Get from a fresh install to productive in a few minutes. This guide covers the essentials; the per-resource reference in [`resources/`](resources/) and the cross-cutting guides below have the depth.
 
 > **Note**: This guide assumes dtctl is already installed. To install or build it, see [INSTALLATION.md](INSTALLATION.md).
+>
+> **Supported platform**: dtctl supports Dynatrace SaaS on Grail (Gen3) only, with environment URLs like `https://<environment-id>.apps.dynatrace.com`. Dynatrace Managed and classic (non-platform) environments are not supported; for Managed, use [dtmgd](https://github.com/dynatrace-oss/dtmgd).
 
 ## 1. Configure a context
 
@@ -117,7 +119,7 @@ dtctl verify openpipeline-matcher -f matcher.dql
 echo 'matchesValue(content, "error")' | dtctl verify openpipeline-matcher -f -
 
 # Scope to a stage context or a configuration
-dtctl verify openpipeline-matcher 'matchesValue(content, "error")' --context ROUTING_RULE
+dtctl verify openpipeline-matcher 'matchesValue(content, "error")' --stage ROUTING_RULE
 dtctl verify openpipeline-matcher 'matchesValue(content, "error")' --config-id logs
 
 # Verify a DQL processor script

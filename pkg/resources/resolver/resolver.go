@@ -3,6 +3,7 @@ package resolver
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Dynatrace/dtctl/pkg/client"
@@ -14,12 +15,22 @@ import (
 
 // Resolver resolves resource names to IDs
 type Resolver struct {
-	client *client.Client
+	client              *client.Client
+	workflowAdminAccess bool
 }
 
 // NewResolver creates a new resolver
 func NewResolver(c *client.Client) *Resolver {
 	return &Resolver{client: c}
+}
+
+// WithWorkflowAdminAccess makes workflow name lookups search every workflow in
+// the environment (adminAccess=true), so a name resolves to a workflow the
+// caller does not own when the command itself runs with --admin-access.
+func (r *Resolver) WithWorkflowAdminAccess(on bool) *Resolver {
+	c := *r
+	c.workflowAdminAccess = on
+	return &c
 }
 
 // ResourceType represents the type of resource to resolve
@@ -79,6 +90,9 @@ func (r *Resolver) ResolveID(resourceType ResourceType, identifier string) (stri
 	return "", r.ambiguousNameError(resourceType, identifier, matches)
 }
 
+// workflowIDPattern matches a UUID in its canonical hexadecimal form.
+var workflowIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // looksLikeID checks if a string looks like a resource ID
 func (r *Resolver) looksLikeID(str string, resourceType ResourceType) bool {
 	// Segments use short alphanumeric UIDs (e.g. "4lpVjcpcsjd") that are
@@ -88,9 +102,17 @@ func (r *Resolver) looksLikeID(str string, resourceType ResourceType) bool {
 		return false
 	}
 
+	// The Automation API accepts nothing but a UUID as a workflow ID ("ID must
+	// be a UUID in hexadecimal format"), so anything else is a name. The loose
+	// heuristic below sent a long hyphenated title such as
+	// "production-deployment-workflow" to the API as an ID.
+	if resourceType == TypeWorkflow {
+		return workflowIDPattern.MatchString(str)
+	}
+
 	// Other supported resource types use UUIDs (with dashes)
 	if resourceType == TypeDashboard || resourceType == TypeNotebook ||
-		resourceType == TypeWorkflow || resourceType == TypeDocument {
+		resourceType == TypeDocument {
 		// Simple heuristic: contains dashes and is long enough
 		return strings.Contains(str, "-") && len(str) > 20
 	}
@@ -154,7 +176,7 @@ func (r *Resolver) searchByName(resourceType ResourceType, name string) ([]Resou
 
 // searchWorkflows searches for workflows by name
 func (r *Resolver) searchWorkflows(name string) ([]Resource, error) {
-	handler := workflow.NewHandler(r.client)
+	handler := workflow.NewHandler(r.client).WithAdminAccess(r.workflowAdminAccess)
 	list, err := handler.List(workflow.WorkflowFilters{}, 500, 0)
 	if err != nil {
 		return nil, err

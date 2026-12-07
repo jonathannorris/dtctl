@@ -32,29 +32,29 @@ func TestCreateAzureConnectionFlagValidation(t *testing.T) {
 			wantErr: "unsupported --type",
 		},
 		{
-			name: "--directoryId rejected for federatedIdentityCredential",
+			name: "--directory-id rejected for federatedIdentityCredential",
 			args: []string{"create", "azure", "connection",
 				"--name", "my-conn",
 				"--type", "federatedIdentityCredential",
-				"--directoryId", "some-id",
+				"--directory-id", "some-id",
 			},
 			wantErr: "only supported for --type clientSecret",
 		},
 		{
-			name: "--applicationId rejected for federatedIdentityCredential",
+			name: "--application-id rejected for federatedIdentityCredential",
 			args: []string{"create", "azure", "connection",
 				"--name", "my-conn",
 				"--type", "federatedIdentityCredential",
-				"--applicationId", "some-id",
+				"--application-id", "some-id",
 			},
 			wantErr: "only supported for --type clientSecret",
 		},
 		{
-			name: "--clientSecret rejected for federatedIdentityCredential",
+			name: "--client-secret rejected for federatedIdentityCredential",
 			args: []string{"create", "azure", "connection",
 				"--name", "my-conn",
 				"--type", "federatedIdentityCredential",
-				"--clientSecret", "some-secret",
+				"--client-secret", "some-secret",
 			},
 			wantErr: "only supported for --type clientSecret",
 		},
@@ -93,13 +93,13 @@ func TestUpdateAzureConnectionFlagValidation(t *testing.T) {
 	}{
 		{
 			name:    "no credential flags",
-			args:    []string{"update", "azure", "connection", "--name", "my-conn"},
-			wantErr: "at least one of --directoryId, --applicationId, or --clientSecret is required",
+			args:    []string{"update", "azure", "connection", "my-conn"},
+			wantErr: "at least one of --directory-id, --application-id, or --client-secret is required",
 		},
 		{
 			name:    "no name and no id arg",
-			args:    []string{"update", "azure", "connection", "--clientSecret", "s"},
-			wantErr: "provide connection ID argument or --name",
+			args:    []string{"update", "azure", "connection", "--client-secret", "s"},
+			wantErr: "accepts 1 arg(s), received 0",
 		},
 	}
 

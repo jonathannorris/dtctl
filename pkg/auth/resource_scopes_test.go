@@ -194,6 +194,8 @@ var baselineScopes = map[config.SafetyLevel][]string{
 		"document:environment-shares:delete",
 		"document:environment-shares:claim",
 		"document:documents:admin",
+		"automation:workflows:admin",
+		"settings:objects:admin",
 		"storage:logs:write",
 		"storage:events:write",
 		"storage:metrics:write",
@@ -258,6 +260,8 @@ var baselineScopes = map[config.SafetyLevel][]string{
 		"document:direct-shares:delete",
 		"document:environment-shares:claim",
 		"document:documents:admin",
+		"automation:workflows:admin",
+		"settings:objects:admin",
 		"document:trash.documents:restore",
 		"document:trash.documents:delete",
 		"automation:workflows:write",
@@ -349,8 +353,15 @@ func TestGetScopesForSafetyLevelBaseline(t *testing.T) {
 // request.
 func TestRequiredScopesMatchSafetyLevels(t *testing.T) {
 	union := asSet(GetScopesForSafetyLevel(config.SafetyLevelDangerouslyUnrestricted))
+	// A development-tier resource is granted only once its feature is opted
+	// into, so it is held to the login set with every feature enabled.
+	devUnion := asSet(LoginScopes(config.SafetyLevelDangerouslyUnrestricted, map[string]bool{config.DevelopmentAll: true}))
 
 	for resource, as := range ResourceScopes {
+		union := union
+		if _, dev := developmentResources[resource]; dev {
+			union = devUnion
+		}
 		for _, access := range []Access{AccessRead, AccessWrite, AccessDelete, AccessRun, AccessClaim} {
 			for _, scope := range as.For(access) {
 				if !union[scope] {
@@ -409,5 +420,23 @@ func TestScopesForResourcePluralAndDeleteFallback(t *testing.T) {
 	// Unknown resource yields no scopes.
 	if got := ScopesForResource("does-not-exist", AccessRead); got != nil {
 		t.Errorf("ScopesForResource(unknown) = %v, want nil", got)
+	}
+}
+
+// TestSnapshotReadNeedsGrailScope: get snapshots queries the
+// application.snapshots Grail table, which the breakpoint scope does not open
+// (#814).
+func TestSnapshotReadNeedsGrailScope(t *testing.T) {
+	got := ScopesForResource("snapshots", AccessRead)
+	want := map[string]bool{"dev-obs:breakpoints:set": false, "storage:application.snapshots:read": false}
+	for _, s := range got {
+		if _, ok := want[s]; ok {
+			want[s] = true
+		}
+	}
+	for s, seen := range want {
+		if !seen {
+			t.Errorf("ScopesForResource(snapshots, read) = %v, missing %s", got, s)
+		}
 	}
 }

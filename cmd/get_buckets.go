@@ -32,7 +32,11 @@ Examples:
   # Output as JSON
   dtctl get buckets -o json
 `,
+		Args: maximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectFiltersWithID(cmd, args, "limit"); err != nil {
+				return err
+			}
 			_, c, printer, err := setup(cmdContext(cmd))
 			if err != nil {
 				return err
@@ -85,7 +89,7 @@ Examples:
   # Delete without confirmation (use with caution)
   dtctl delete bucket <bucket-name> -y
 `,
-		Args: cobra.ExactArgs(1),
+		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bucketName := args[0]
 
@@ -115,7 +119,7 @@ Examples:
 					}
 				} else {
 					// Interactive confirmation - require typing the bucket name
-					if !prompt.ConfirmDataDeletionWith(currentStdin(cmdContext(cmd)), currentStdout(cmdContext(cmd)), "bucket", bucketName) {
+					if !confirmDataDeletion(cmdContext(cmd), "bucket", bucketName) {
 						fmt.Fprintln(currentStdout(cmdContext(cmd)), "Deletion cancelled")
 						return nil
 					}

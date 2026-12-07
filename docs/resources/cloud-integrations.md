@@ -19,7 +19,7 @@ There is no dedicated `aws`/`azure`/`gcp` resource type in the command catalog. 
 | create | aws connection | `dtctl create aws connection` | Create AWS connection from flags | yes | write |
 | create | aws monitoring | `dtctl create aws monitoring` | Create AWS monitoring config from flags | yes | write |
 | get | aws connections | `dtctl get aws connections` | Get AWS connections | no | read |
-| get | aws monitoring | `dtctl get aws monitoring` | Get AWS monitoring configurations | no | read |
+| get | aws monitoring | `dtctl get aws monitoring-configs` | Get AWS monitoring configurations | no | read |
 | get | aws monitoring-feature-sets | `dtctl get aws monitoring-feature-sets` | Get available AWS monitoring config feature sets | no | read |
 | get | aws monitoring-regions | `dtctl get aws monitoring-regions` | Get available AWS monitoring config regions | no | read |
 | describe | aws connection | `dtctl describe aws connection` | Show details of an AWS connection | no | read |
@@ -34,7 +34,7 @@ There is no dedicated `aws`/`azure`/`gcp` resource type in the command catalog. 
 | create | azure connection | `dtctl create azure connection` | Create Azure connection from flags | yes | write |
 | create | azure monitoring | `dtctl create azure monitoring` | Create Azure monitoring config from flags | yes | write |
 | get | azure connections | `dtctl get azure connections` | Get Azure connections | no | read |
-| get | azure monitoring | `dtctl get azure monitoring` | Get Azure monitoring configurations | no | read |
+| get | azure monitoring | `dtctl get azure monitoring-configs` | Get Azure monitoring configurations | no | read |
 | get | azure monitoring-feature-sets | `dtctl get azure monitoring-feature-sets` | Get available Azure monitoring config feature sets | no | read |
 | get | azure monitoring-locations | `dtctl get azure monitoring-locations` | Get available Azure monitoring config locations | no | read |
 | describe | azure connection | `dtctl describe azure connection` | Show details of an Azure connection (credential) | no | read |
@@ -49,7 +49,7 @@ There is no dedicated `aws`/`azure`/`gcp` resource type in the command catalog. 
 | create | gcp connection | `dtctl create gcp connection` | Create GCP connection from flags | yes | write |
 | create | gcp monitoring | `dtctl create gcp monitoring` | Create GCP monitoring config from flags | yes | write |
 | get | gcp connections | `dtctl get gcp connections` | Get GCP connections | no | read |
-| get | gcp monitoring | `dtctl get gcp monitoring` | Get GCP monitoring configurations | no | read |
+| get | gcp monitoring | `dtctl get gcp monitoring-configs` | Get GCP monitoring configurations | no | read |
 | get | gcp monitoring-feature-sets | `dtctl get gcp monitoring-feature-sets` | Get available GCP monitoring config feature sets | no | read |
 | get | gcp monitoring-locations | `dtctl get gcp monitoring-locations` | Get available GCP monitoring config locations | no | read |
 | describe | gcp connection | `dtctl describe gcp connection` | Show details of a GCP connection | no | read |
@@ -64,7 +64,21 @@ There is no dedicated `aws`/`azure`/`gcp` resource type in the command catalog. 
 
 ## Flags
 
-Resource commands take dtctl's **global flags** (`-o/--output`, `--context`, `--jq`, `-v`, ...). Cloud-integration commands add their own noun-specific flags, such as `--name`, `--regions`, `--featureSets`, `--credentials`, `--roleArn` (AWS), `--type`, `--directoryId`, `--applicationId`, `--clientSecret`, `--locationFiltering` (Azure), and `--serviceAccountId` (GCP connections), plus `--credentials`, `--locationFiltering`, and `--featureSets` (GCP monitoring). See the examples below for their usage in context.
+Resource commands take dtctl's **global flags** (`-o/--output`, `--context`, `--jq`, `-v`, ...). Cloud-integration commands add their own noun-specific flags, such as `--name` (sets the name on `create`), `--regions`, `--feature-sets`, `--credentials`, `--role-arn` (AWS), `--type`, `--directory-id`, `--application-id`, `--client-secret`, `--locations` (Azure), and `--service-account-id` (GCP connections), plus `--credentials`, `--locations`, and `--feature-sets` (GCP monitoring). `create aws|azure|gcp monitoring` also takes `--central-enrichment` (see [Central enrichment](#central-enrichment)). See the examples below for their usage in context.
+
+**Renamed in 0.48.0 (before 1.0).** From 0.48.0 the camelCase flags and their spelling aliases no longer exist; the old names are not accepted. An old name fails with `unknown flag: --roleArn (renamed to --role-arn)`.
+
+| Before | Now |
+|---|---|
+| `--roleArn` | `--role-arn` |
+| `--featureSets`, `--featuresets` | `--feature-sets` |
+| `--locationFiltering` | `--locations` |
+| `--applicationId`, `--applicationID`, `--aplicationID` | `--application-id` |
+| `--directoryId`, `--directoryID` | `--directory-id` |
+| `--clientSecret` | `--client-secret` |
+| `--serviceAccountId`, `--serviceaccountid` | `--service-account-id` |
+
+**Select by argument (0.48.0).** Commands that act on an existing connection or monitoring config take it as the positional `<id-or-name>`. `--name` no longer selects on `update <cloud> connection` and `update azure|gcp monitoring` (it fails with `unknown flag: --name (select by argument instead: ...)`). On `update aws monitoring` and `enable|disable|edit <cloud> monitoring` it still works but is deprecated, with removal planned in 0.50.0. `create … --name` still sets the name.
 
 ## Required token scopes
 
@@ -77,7 +91,7 @@ Cloud integration connections and monitoring configurations are managed through 
 
 ## Output
 
-`create`/`update` commands print the created or updated object's identifying fields; `create aws connection` and `create azure connection` additionally print copy-paste setup material (a CloudFormation snippet for AWS; Issuer/Subject/Audiences values for Azure federated identity). `get aws monitoring-regions`, `get aws monitoring-feature-sets`, `get gcp monitoring-locations`, and `get gcp monitoring-feature-sets` print the discoverable values needed for the `--regions`, `--featureSets`, and `--locationFiltering` flags elsewhere in the workflow.
+`create`/`update` commands print the created or updated object's identifying fields; `create aws connection` and `create azure connection` additionally print copy-paste setup material (a CloudFormation snippet for AWS; Issuer/Subject/Audiences values for Azure federated identity). `get aws monitoring-regions`, `get aws monitoring-feature-sets`, `get gcp monitoring-locations`, and `get gcp monitoring-feature-sets` print the discoverable values needed for the `--regions`, `--feature-sets`, and `--locations` flags elsewhere in the workflow.
 
 ## Examples
 
@@ -93,10 +107,10 @@ dtctl create aws connection --name "my-aws-connection"
 The command prints a copy-paste `aws cloudformation deploy` snippet that creates the IAM role using the connection's `objectId` as `sts:ExternalId`. Run it in AWS CloudShell, then patch the resulting role ARN into the connection:
 
 ```bash
-dtctl update aws connection --name "my-aws-connection" --roleArn "$ROLE_ARN"
+dtctl update aws connection "my-aws-connection" --role-arn "$ROLE_ARN"
 ```
 
-Create a monitoring configuration (`--regions` is required; `--featureSets` is optional and defaults to the extension's default set). Monitoring configurations are created disabled:
+Create a monitoring configuration (`--regions` is required; `--feature-sets` is optional and defaults to the extension's default set). Monitoring configurations are created disabled:
 
 ```bash
 dtctl create aws monitoring --name "my-aws-monitoring" \
@@ -110,19 +124,19 @@ Discover regions and feature sets, then enable:
 dtctl get aws monitoring-regions
 dtctl get aws monitoring-feature-sets
 
-dtctl enable aws monitoring --name "my-aws-monitoring"
+dtctl enable aws monitoring "my-aws-monitoring"
 
 # Or patch the role ARN and enable in one step:
-dtctl enable aws monitoring --name "my-aws-monitoring" \
-  --roleArn arn:aws:iam::123456789012:role/DynatraceMonitoringRole
+dtctl enable aws monitoring "my-aws-monitoring" \
+  --role-arn arn:aws:iam::123456789012:role/DynatraceMonitoringRole
 ```
 
 Update and delete:
 
 ```bash
-dtctl update aws monitoring --name "my-aws-monitoring" \
+dtctl update aws monitoring "my-aws-monitoring" \
   --regions us-east-1,eu-central-1,ap-southeast-2 \
-  --featureSets EC2_essential,RDS_essential
+  --feature-sets EC2_essential,RDS_essential
 
 dtctl delete aws monitoring my-aws-monitoring
 dtctl delete aws connection my-aws-connection
@@ -144,10 +158,9 @@ dtctl create azure connection --name "$CONNECTION_NAME" --type federatedIdentity
 `dtctl create azure connection` prints the Issuer, Subject, and Audiences values (and a ready-to-run `az` command) to add as a federated credential in Entra ID. Then finalize:
 
 ```bash
-dtctl update azure connection \
-  --name "$CONNECTION_NAME" \
-  --directoryId "$TENANT_ID" \
-  --applicationId "$CLIENT_ID"
+dtctl update azure connection "$CONNECTION_NAME" \
+  --directory-id "$TENANT_ID" \
+  --application-id "$CLIENT_ID"
 ```
 
 For the `clientSecret` type, create the connection with the secret directly:
@@ -156,9 +169,9 @@ For the `clientSecret` type, create the connection with the secret directly:
 dtctl create azure connection \
   --name "$CONNECTION_NAME" \
   --type clientSecret \
-  --directoryId "$TENANT_ID" \
-  --applicationId "$CLIENT_ID" \
-  --clientSecret "$CLIENT_SECRET"
+  --directory-id "$TENANT_ID" \
+  --application-id "$CLIENT_ID" \
+  --client-secret "$CLIENT_SECRET"
 ```
 
 Create a monitoring configuration (created disabled), optionally scoped to regions/feature sets, then enable:
@@ -167,10 +180,10 @@ Create a monitoring configuration (created disabled), optionally scoped to regio
 dtctl create azure monitoring \
   --name "$CONNECTION_NAME" \
   --credentials "$CONNECTION_NAME" \
-  --locationFiltering westeurope,northeurope \
-  --featureSets microsoft_compute.virtualmachines_essential
+  --locations westeurope,northeurope \
+  --feature-sets microsoft_compute.virtualmachines_essential
 
-dtctl enable azure monitoring --name "$CONNECTION_NAME"
+dtctl enable azure monitoring "$CONNECTION_NAME"
 ```
 
 Rotate an expired client secret with `--append`, so the old secret stays valid until you cut over:
@@ -179,15 +192,15 @@ Rotate an expired client secret with `--append`, so the old secret stays valid u
 NEW_SECRET=$(az ad app credential reset --id "$CLIENT_ID" --append \
   --display-name "dtctl-$(date +%Y-%m-%d)" --query password -o tsv)
 
-dtctl update azure connection --name "$CONNECTION_NAME" --clientSecret "$NEW_SECRET"
+dtctl update azure connection "$CONNECTION_NAME" --client-secret "$NEW_SECRET"
 ```
 
 Update and delete:
 
 ```bash
 dtctl update azure monitoring "$CONNECTION_NAME" \
-  --locationFiltering westeurope,northeurope \
-  --featureSets microsoft_compute.virtualmachines_essential
+  --locations westeurope,northeurope \
+  --feature-sets microsoft_compute.virtualmachines_essential
 
 dtctl delete azure monitoring "$CONNECTION_NAME"
 dtctl delete azure connection "$CONNECTION_NAME"
@@ -205,12 +218,11 @@ gcloud projects add-iam-policy-binding <project-id> \
   --role "roles/monitoring.viewer"
 
 # Set the service account email on the connection
-dtctl update gcp connection \
-  --name "my-gcp-connection" \
-  --serviceAccountId "dynatrace-monitoring@<project-id>.iam.gserviceaccount.com"
+dtctl update gcp connection "my-gcp-connection" \
+  --service-account-id "dynatrace-monitoring@<project-id>.iam.gserviceaccount.com"
 
 # Create a monitoring configuration against the connection (created disabled).
-# Without --locationFiltering it monitors every location (no location filter).
+# Without --locations it monitors every location (no location filter).
 dtctl create gcp monitoring --name "my-gcp-monitoring" --credentials "my-gcp-connection"
 
 # Discover locations and feature sets
@@ -218,23 +230,27 @@ dtctl get gcp monitoring-locations
 dtctl get gcp monitoring-feature-sets
 
 # Enable
-dtctl enable gcp monitoring --name "my-gcp-monitoring"
+dtctl enable gcp monitoring "my-gcp-monitoring"
 ```
 
 Update and delete:
 
 ```bash
-dtctl update gcp monitoring --name "my-gcp-monitoring" \
-  --locationFiltering us-central1,europe-west1
+dtctl update gcp monitoring "my-gcp-monitoring" \
+  --locations us-central1,europe-west1
 
 # Remove the location filter again (monitor every location)
-dtctl update gcp monitoring --name "my-gcp-monitoring" --locationFiltering all
+dtctl update gcp monitoring "my-gcp-monitoring" --locations all
 
 dtctl delete gcp monitoring my-gcp-monitoring
 dtctl delete gcp connection my-gcp-connection
 ```
 
 ## Notes
+
+### Central enrichment
+
+`dtctl create aws|azure|gcp monitoring` creates the configuration with central enrichment (`useIngestEnrichmentConfig: true`). Pass `--central-enrichment=false` to keep legacy enrichment. Some environments enforce central enrichment on every write, and there the stored configuration is central regardless of the flag. `update` and `enable` resend the stored value, and `apply` sends `useIngestEnrichmentConfig` only if the file sets it.
 
 ### AWS: IAM role deployment script
 
@@ -278,7 +294,7 @@ Both Azure authentication types (federated identity and client secret) use a sin
 
 `az ad sp create-for-rbac` prints the client secret only once, so capture it immediately when creating a service principal for the `clientSecret` authentication type.
 
-When you pass `--clientSecret` to `dtctl`, the value doesn't touch bash history or disk, but it can still be visible in the `dtctl` process arguments while the command runs. Avoid running this on shared machines, and be aware of any process-argument logging in your environment.
+When you pass `--client-secret` to `dtctl`, the value doesn't touch bash history or disk, but it can still be visible in the `dtctl` process arguments while the command runs. Avoid running this on shared machines, and be aware of any process-argument logging in your environment.
 
 ### GCP: workload identity federation setup
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Dynatrace/dtctl/pkg/resources/anomalydetector"
 	"github.com/Dynatrace/dtctl/pkg/safety"
+	"github.com/Dynatrace/dtctl/sdk/httpclient"
 )
 
 // applyAnomalyDetector applies a custom anomaly detector resource.
@@ -17,7 +18,7 @@ func (a *Applier) applyAnomalyDetector(data []byte) (ApplyResult, error) {
 		return nil, fmt.Errorf("failed to parse anomaly detector JSON: %w", err)
 	}
 
-	handler := anomalydetector.NewHandler(a.client).WithDefaultActor(a.currentUserID)
+	handler := anomalydetector.NewHandler(a.client).WithDefaultActor(a.userID())
 
 	// Extract object ID (present in raw Settings format or if user includes it)
 	objectID, _ := raw["objectId"].(string)
@@ -88,7 +89,7 @@ func (a *Applier) applyAnomalyDetector(data []byte) (ApplyResult, error) {
 // without persisting it, so a dry run no longer reports success for a
 // definition the live call rejects (issue #369).
 func (a *Applier) dryRunAnomalyDetector(data []byte) (ApplyResult, error) {
-	handler := anomalydetector.NewHandler(a.client).WithDefaultActor(a.currentUserID)
+	handler := anomalydetector.NewHandler(a.client).WithDefaultActor(a.userID())
 
 	var raw map[string]interface{}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -131,7 +132,7 @@ func (a *Applier) dryRunAnomalyDetector(data []byte) (ApplyResult, error) {
 	switch {
 	case validationErr == nil:
 	case errors.As(validationErr, &unavailable):
-		warnings = append(warnings, fmt.Sprintf("schema validation skipped: %v", unavailable.Err))
+		warnings = append(warnings, fmt.Sprintf("schema validation skipped: %s", httpclient.ErrorText(unavailable.Err)))
 	default:
 		return nil, validationErr
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Dynatrace/dtctl/pkg/commands"
 	"github.com/Dynatrace/dtctl/pkg/stability"
 )
 
@@ -156,21 +157,26 @@ var stabilityAnnotationKeys = []string{
 	stability.AnnotationDeprecatedSince,
 	stability.AnnotationDeprecatedRemoveIn,
 	stability.AnnotationDeprecatedReplacement,
+	stability.AnnotationDeprecated,
 }
 
 // TestFileFlagAnnotationsAreValid holds the declarations' values: a typo in a
 // key or value would silently drop a file from a caller's view.
 func TestFileFlagAnnotationsAreValid(t *testing.T) {
 	known := map[string]bool{
-		annotationFile:               true,
-		annotationWritesTo:           true,
-		annotationInputWithoutArgs:   true,
-		annotationScopes:             true,
-		annotationArgumentFlag:       true,
-		annotationPrompts:            true,
-		annotationRefusalOnly:        true,
-		annotationPromptsOneArgument: true,
-		annotationScopeGroup:         true,
+		annotationFile:                     true,
+		annotationWritesTo:                 true,
+		annotationInputWithoutArgs:         true,
+		annotationScopes:                   true,
+		annotationArgumentFlag:             true,
+		annotationPrompts:                  true,
+		annotationRefusalOnly:              true,
+		annotationPromptsOneArgument:       true,
+		annotationScopeGroup:               true,
+		annotationLocal:                    true,
+		annotationRunsDQL:                  true,
+		annotationResolvesUser:             true,
+		commands.SafetyOperationAnnotation: true,
 	}
 	for _, k := range stabilityAnnotationKeys {
 		known[k] = true
@@ -181,10 +187,13 @@ func TestFileFlagAnnotationsAreValid(t *testing.T) {
 			if strings.HasPrefix(k, "dtctl.io/") && !known[k] {
 				t.Errorf("%s: unknown annotation %q", c.CommandPath(), k)
 			}
+			if k == commands.SafetyOperationAnnotation && !strings.HasPrefix(v, "Operation") {
+				t.Errorf("%s: %s = %q, want a catalog operation name", c.CommandPath(), k, v)
+			}
 			if k == annotationInputWithoutArgs && v != "true" {
 				t.Errorf("%s: %s = %q, want \"true\"", c.CommandPath(), k, v)
 			}
-			if (k == annotationRefusalOnly || k == annotationPromptsOneArgument || k == annotationScopeGroup) && v != "true" {
+			if (k == annotationRefusalOnly || k == annotationPromptsOneArgument || k == annotationScopeGroup || k == annotationLocal || k == annotationRunsDQL) && v != "true" {
 				t.Errorf("%s: %s = %q, want \"true\"", c.CommandPath(), k, v)
 			}
 			if k == annotationPrompts {
@@ -201,8 +210,11 @@ func TestFileFlagAnnotationsAreValid(t *testing.T) {
 					}
 				}
 			}
-			if k == annotationScopes && v != scopesInputDependent {
-				t.Errorf("%s: %s = %q, want %q", c.CommandPath(), k, v, scopesInputDependent)
+			if k == annotationResolvesUser && v != "true" && lookupOwnFlag(c, v) == nil {
+				t.Errorf("%s: %s = %q, want \"true\" or a flag of the command", c.CommandPath(), k, v)
+			}
+			if k == annotationScopes && v != scopesInputDependent && v != scopesDQL && v != scopesAny {
+				t.Errorf("%s: %s = %q, want %q, %q or %q", c.CommandPath(), k, v, scopesInputDependent, scopesDQL, scopesAny)
 			}
 		}
 		c.LocalFlags().VisitAll(func(f *pflag.Flag) {
