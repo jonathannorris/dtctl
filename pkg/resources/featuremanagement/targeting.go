@@ -290,7 +290,7 @@ type TargetingRow struct {
 	ID         string `json:"id" table:"ID"`
 	Name       string `json:"name" table:"NAME,wide"`
 	Conditions string `json:"conditions" table:"CONDITIONS"`
-	Variant    string `json:"variant" table:"VARIANT"`
+	Variant    string `json:"variant" table:"VARIANT,literal"`
 	Rollout    string `json:"rollout" table:"ROLLOUT"`
 	Bucketing  string `json:"bucketing" table:"BUCKETING,wide"`
 	Version    int    `json:"version" table:"VERSION,wide"`
@@ -301,7 +301,7 @@ type TargetingRow struct {
 func TargetingRows(items []FeatureTargeting) []TargetingRow {
 	var rows []TargetingRow
 	for _, ft := range items {
-		state := onOff(ft.Enabled)
+		state := OnOff(ft.Enabled)
 		if len(ft.Targeting.Rules) == 0 {
 			rows = append(rows, TargetingRow{
 				Stage: ft.ReleaseStageKey, Targeting: state, Position: "-", ID: "-", Name: "",
@@ -344,7 +344,7 @@ type TargetingRuleRow struct {
 	ID         string `json:"id" table:"ID"`
 	Name       string `json:"name" table:"NAME,wide"`
 	Conditions string `json:"conditions" table:"CONDITIONS"`
-	Variant    string `json:"variant" table:"VARIANT"`
+	Variant    string `json:"variant" table:"VARIANT,literal"`
 	Rollout    string `json:"rollout" table:"ROLLOUT"`
 	Bucketing  string `json:"bucketing" table:"BUCKETING,wide"`
 }
@@ -356,7 +356,7 @@ func TargetingStageRows(items []FeatureTargeting) []TargetingStageRow {
 	for _, ft := range items {
 		rows = append(rows, TargetingStageRow{
 			Stage:     ft.ReleaseStageKey,
-			Targeting: onOff(ft.Enabled),
+			Targeting: OnOff(ft.Enabled),
 			Rules:     len(ft.Targeting.Rules),
 			Version:   ft.Version,
 		})

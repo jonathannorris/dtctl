@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/Dynatrace/dtctl/pkg/config"
 
 	"github.com/Dynatrace/dtctl/pkg/resources/featuremanagement"
 )
@@ -38,13 +41,46 @@ func TestFMArgsNamesTheMissingArgument(t *testing.T) {
 func TestFMFeatureStagesClipLongKeys(t *testing.T) {
 	long := strings.Repeat("stage-", 20)
 	var buf bytes.Buffer
-	printFMFeatureStages(&buf, []featuremanagement.FeatureTargeting{{ReleaseStageKey: "dev"}, {ReleaseStageKey: long}})
+	printFMFeatureStages(&buf, "new-checkout", []featuremanagement.FeatureTargeting{{ReleaseStageKey: "dev"}, {ReleaseStageKey: long}}, nil)
 	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
-		if n := len([]rune(line)); n > fmStageColumnMax+20 {
+		if n := len([]rune(line)); n > fmStageColumnMax+50 {
 			t.Errorf("line is %d characters: %q", n, line)
 		}
 	}
 	if !strings.Contains(buf.String(), "…") {
 		t.Errorf("long key not clipped:\n%s", buf.String())
+	}
+}
+
+// In an fm command's --help, the flags about one thing sit together:
+// --add-variant, --variant-name and --variant-value, then the --flag ones,
+// rather than interleaved by which operation takes them.
+func TestFMRelatedFlagsAreAdjacent(t *testing.T) {
+	applyDevelopmentRegistration(map[string]bool{config.DevelopmentAll: true})
+	t.Cleanup(func() { applyDevelopmentRegistration(nil) })
+
+	topic := func(name string) string {
+		for _, p := range []string{"add-", "remove-", "clear-"} {
+			name = strings.TrimPrefix(name, p)
+		}
+		return strings.TrimSuffix(strings.Split(name, "-")[0], "s")
+	}
+	for _, verb := range rootCmd.Commands() {
+		for _, group := range verb.Commands() {
+			if group.Name() != fmGroupName {
+				continue
+			}
+			for _, c := range group.Commands() {
+				var order []string
+				c.Flags().VisitAll(func(f *pflag.Flag) { order = append(order, topic(f.Name)) })
+				last := map[string]int{}
+				for i, tp := range order {
+					if j, seen := last[tp]; seen && j != i-1 {
+						t.Errorf("%s: --%s* flags are split (positions %d and %d): %v", c.CommandPath(), tp, j, i, order)
+					}
+					last[tp] = i
+				}
+			}
+		}
 	}
 }

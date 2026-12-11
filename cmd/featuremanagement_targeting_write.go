@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -59,23 +60,51 @@ type fmTargetingWrite struct {
 // shared, so every write but the caller's own overrides is checked with
 // OwnershipShared (design decision 12): readwrite-mine refuses it.
 func setupFMWrite(cmd *cobra.Command, op safety.Operation) (*config.Config, string, *featuremanagement.Handler, output.Printer, error) {
-	ctx := cmdContext(cmd)
-	cfg, err := loadConfig(ctx)
+	return setupFMWriteAs(cmd, op, safety.OwnershipShared)
+}
+
+// setupFMWriteAs is setupFMWrite for a resource of the given ownership: the
+// caller's own overrides are OwnershipOwn, so readwrite-mine allows them.
+func setupFMWriteAs(cmd *cobra.Command, op safety.Operation, ownership safety.ResourceOwnership) (*config.Config, string, *featuremanagement.Handler, output.Printer, error) {
+	cfg, err := loadConfig(cmdContext(cmd))
 	if err != nil {
 		return nil, "", nil, nil, err
 	}
-	if err := checkSafety(ctx, cfg, op, safety.OwnershipShared); err != nil {
+	if err := checkFMSafety(cmdContext(cmd), cfg, op, ownership); err != nil {
 		return nil, "", nil, nil, err
 	}
 	project, err := resolveFMProject(cmd, cfg)
 	if err != nil {
 		return nil, "", nil, nil, err
 	}
+	h, printer, err := newFMWriteHandler(cmd, cfg)
+	return cfg, project, h, printer, err
+}
+
+// newFMWriteHandler is the client half of an FM write's setup, after the
+// safety check.
+func newFMWriteHandler(cmd *cobra.Command, cfg *config.Config) (*featuremanagement.Handler, output.Printer, error) {
+	ctx := cmdContext(cmd)
 	var c *client.Client
-	if c, err = newClientFromConfig(ctx, cfg); err != nil {
-		return nil, "", nil, nil, err
+	c, err := newClientFromConfig(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
 	}
-	return cfg, project, featuremanagement.NewHandler(c), newPrinterCtx(ctx), nil
+	return featuremanagement.NewHandler(c), newPrinterCtx(ctx), nil
+}
+
+// checkFMSafety is checkSafety with the refusal of OperationDeleteBucket
+// reworded: FM gates the deletes that take dependent resources with them
+// (a project, a release stage, an SDK key) at that level, and the checker's
+// own wording names buckets.
+func checkFMSafety(ctx context.Context, cfg *config.Config, op safety.Operation, ownership safety.ResourceOwnership) error {
+	err := checkSafety(ctx, cfg, op, ownership)
+	var se *safety.SafetyError
+	if op == safety.OperationDeleteBucket && errors.As(err, &se) {
+		se.Reason = fmt.Sprintf("Context '%s' (%s) does not allow deleting a Feature Management project, release stage or SDK key", se.ContextName, se.SafetyLevel)
+		se.Suggestions = []string{"These deletes take every resource that depends on them along and require the 'dangerously-unrestricted' safety level"}
+	}
+	return err
 }
 
 // requireFMStage returns --stage, which every targeting write requires.
@@ -91,17 +120,7 @@ func requireFMStage(cmd *cobra.Command, stage string) (string, error) {
 // stage's rules on stdout in table view, or the write's result otherwise.
 // Warnings about shadowed rules go to stderr either way.
 func printFMTargetingWrite(ctx context.Context, printer output.Printer, action, kind, message string, res *featuremanagement.TargetingWriteResult) error {
-	stderr := currentStderr(ctx)
-	if useFMTableView(ctx) {
-		if res.Changed {
-			output.FprintSuccess(stderr, "%s", message)
-		} else {
-			output.FprintInfo(stderr, "%s", message)
-		}
-	}
-	for _, w := range res.Warnings {
-		output.FprintWarning(stderr, "%s", w)
-	}
+	fmReportLine(ctx, res.Changed, message, res.Warnings)
 	ft := res.Targeting
 	if useFMTableView(ctx) {
 		return printFMTargetingTable(currentStdout(ctx), outputFormat(ctx), printer, []featuremanagement.FeatureTargeting{*ft}, true)
@@ -318,7 +337,7 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Clearing leaves no row to remove or change values in, so those
 			// flags would fail on the rule's rows instead of saying why.
-			if clearConditions && fmFlagsChanged(cmd, []string{"remove-condition", "add-condition-values", "remove-condition-values"}) {
+			if clearConditions && changedAny(cmd, "remove-condition", "add-condition-values", "remove-condition-values") {
 				return fmt.Errorf("--clear-conditions combines only with --add-condition: it removes every condition, so there is nothing left to remove or change values in")
 			}
 			s, err := requireFMStage(cmd, stage)
@@ -331,7 +350,7 @@ Examples:
 			if cmd.Flags().Changed("move-to") && moveTo < 1 {
 				return fmt.Errorf("--move-to %d is out of range: positions number from 1", moveTo)
 			}
-			if !fmFlagsChanged(cmd, fmUpdateRuleFlags) {
+			if !changedAny(cmd, fmUpdateRuleFlags...) {
 				return fmt.Errorf("nothing to update: pass at least one of --%s", strings.Join(fmUpdateRuleFlags, ", --"))
 			}
 			spec := rule.spec(cmd)
@@ -355,7 +374,7 @@ Examples:
 			ref := fullRuleRef(res.Position, res.RuleID)
 			msg := fmt.Sprintf("Updated %s in stage %s of feature %s", ref, ft.ReleaseStageKey, ft.FeatureKey)
 			if !res.Changed {
-				msg = fmt.Sprintf("Nothing to change: %s in stage %s of feature %s already is as requested", ref, ft.ReleaseStageKey, ft.FeatureKey) + " (" + fmNothingSentNote + ")"
+				msg = fmNothingToChange("%s in stage %s of feature %s already is as requested", ref, ft.ReleaseStageKey, ft.FeatureKey)
 			}
 			return printFMTargetingWrite(cmdContext(cmd), printer, "update", featuremanagement.KindFeatureTargetingRule, msg, res)
 		},
@@ -375,16 +394,6 @@ Examples:
 	c.Flags().StringVar(&rule.name, "name", "", "new display name")
 	c.Flags().StringVar(&version, "expected-version", "", fmExpectedVersionHelp)
 	return c
-}
-
-// fmFlagsChanged reports whether any of the named flags was given.
-func fmFlagsChanged(cmd *cobra.Command, names []string) bool {
-	for _, name := range names {
-		if cmd.Flags().Changed(name) {
-			return true
-		}
-	}
-	return false
 }
 
 func newDeleteFMTargetingRuleCmd() *cobra.Command {
@@ -449,7 +458,7 @@ Examples:
 					return err
 				}
 				ft := res.Targeting
-				msg := fmt.Sprintf("Removed %d rule(s) from stage %s of feature %s; targeting stays %s", res.Removed, ft.ReleaseStageKey, ft.FeatureKey, onOffWord(ft.Enabled))
+				msg := fmt.Sprintf("Removed %d rule(s) from stage %s of feature %s; targeting stays %s", res.Removed, ft.ReleaseStageKey, ft.FeatureKey, featuremanagement.OnOff(ft.Enabled))
 				if !res.Changed {
 					msg = fmt.Sprintf("Nothing to delete: stage %s of feature %s has no rules", ft.ReleaseStageKey, ft.FeatureKey)
 				}
@@ -467,17 +476,9 @@ Examples:
 	c.Flags().SortFlags = false
 	c.Flags().StringVarP(&stage, fmStageFlag, "s", "", fmTargetingStageHelp)
 	c.Flags().BoolVar(&all, "all", false, "remove every rule in the stage; asks for confirmation unless -y")
-	c.Flags().BoolVarP(&yes, "yes", "y", false, "skip the confirmation prompt")
+	addFMYesFlag(c, &yes)
 	c.Flags().StringVar(&version, "expected-version", "", fmExpectedVersionHelp)
-	markPrompts(c, "yes")
 	return c
-}
-
-func onOffWord(b bool) string {
-	if b {
-		return "on"
-	}
-	return "off"
 }
 
 // newFMTargetingToggleCmd builds `enable fm feature-targeting` and `disable
@@ -521,7 +522,7 @@ Examples:
 			ft := res.Targeting
 			msg := fmt.Sprintf("Turned targeting %s for feature %s in stage %s", state, ft.FeatureKey, ft.ReleaseStageKey)
 			if !res.Changed {
-				msg = fmt.Sprintf("Nothing to change: targeting of feature %s in stage %s is already %s", ft.FeatureKey, ft.ReleaseStageKey, state) + " (" + fmNothingSentNote + ")"
+				msg = fmNothingToChange("targeting of feature %s in stage %s is already %s", ft.FeatureKey, ft.ReleaseStageKey, state)
 			}
 			return printFMTargetingWrite(cmdContext(cmd), printer, verb, featuremanagement.KindFeatureTargeting, msg, res)
 		},
@@ -537,3 +538,9 @@ Examples:
 // may write there: a token without the scope, or a stage that needs a change
 // request, would only be refused by the write that was skipped.
 const fmNothingSentNote = "nothing was sent, so this does not confirm you may change it"
+
+// fmNothingToChange is the result line of a write that found nothing to do,
+// ending with fmNothingSentNote.
+func fmNothingToChange(format string, args ...any) string {
+	return "Nothing to change: " + fmt.Sprintf(format, args...) + " (" + fmNothingSentNote + ")"
+}

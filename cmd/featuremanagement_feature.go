@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -111,6 +113,9 @@ Examples:
 
 			if ctx := cmdContext(cmd); useActionDescribeTextView(ctx) {
 				out := currentStdout(ctx)
+				users := newFMUserNames(c)
+				users.modificationInfo(&f.ModificationInfo)
+				f.Owner, f.Maintainers = users.name(f.Owner), users.names(f.Maintainers)
 				printFMFeatureDescribe(out, f)
 				// The per-stage summary needs the targeting read scope, which
 				// the feature itself does not; without it the feature still
@@ -118,7 +123,7 @@ Examples:
 				if stages, err := h.ListFeatureTargeting(project, f.Key); err != nil {
 					output.FprintWarning(currentStderr(ctx), "release stage targeting not shown: %v", err)
 				} else {
-					printFMFeatureStages(out, stages)
+					printFMFeatureStages(out, f.Key, stages, newFMVariantColors(f.Variants))
 				}
 				return nil
 			}
@@ -157,6 +162,7 @@ func printFMFeatureDescribe(w io.Writer, f *featuremanagement.Feature) {
 	for _, v := range f.Variants {
 		variantWidth = max(variantWidth, len(v.Key))
 	}
+	colors := newFMVariantColors(f.Variants)
 
 	fmt.Fprintln(w)
 	output.FprintDescribeSection(w, "Variants:")
@@ -164,7 +170,13 @@ func printFMFeatureDescribe(w io.Writer, f *featuremanagement.Feature) {
 		fmt.Fprintln(w, "  (none)")
 	}
 	for _, v := range f.Variants {
-		fmt.Fprintf(w, "  %-*s  %s\n", variantWidth, v.Key, v.Name)
+		// A variant created from flags is named after its key; print the name
+		// only when it adds something, as for flags below.
+		if v.Name == "" || v.Name == v.Key {
+			fmt.Fprintf(w, "  %s%s\n", colors.swatch(v.Key), colors.paint(v.Key, 0))
+			continue
+		}
+		fmt.Fprintf(w, "  %s%s  %s\n", colors.swatch(v.Key), colors.paint(v.Key, variantWidth), v.Name)
 	}
 
 	fmt.Fprintln(w)
@@ -176,21 +188,106 @@ func printFMFeatureDescribe(w io.Writer, f *featuremanagement.Feature) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "  %s (%s)", fl.Key, fl.Type)
+		// One header line: key, the name when it adds something, type, and
+		// the description, so nothing under it reads like a variant value.
+		header := fl.Key
 		if fl.Name != "" && fl.Name != fl.Key {
-			fmt.Fprintf(w, "  %s", fl.Name)
+			header += fmt.Sprintf(" %q", fl.Name)
 		}
-		fmt.Fprintln(w)
+		header += fmt.Sprintf(" (%s)", fl.Type)
 		if fl.Description != "" {
-			fmt.Fprintf(w, "    %s\n", fl.Description)
+			header += ": " + fl.Description
 		}
+		fmt.Fprintf(w, "  %s\n", header)
 		if t, ok := fl.Schema["type"].(string); ok {
 			fmt.Fprintf(w, "    Schema: %s\n", t)
 		}
 		for _, key := range flagVariantOrder(f.Variants, fl) {
-			fmt.Fprintf(w, "    %-*s  %s\n", variantWidth+1, key+":", flagValue(fl.Variants[key]))
+			fmt.Fprintf(w, "    %s%s%s  %s\n", colors.swatch(key), colors.paint(key, 0), ":"+strings.Repeat(" ", max(0, variantWidth-len(key))), flagValue(fl.Variants[key]))
 		}
 	}
+}
+
+// fmVariantColor is one entry of the variant palette: a Dynatrace chart color
+// for terminals that render 24-bit color, and the nearest of the 16 ANSI
+// colors for the rest.
+type fmVariantColor struct {
+	r, g, b  uint8
+	fallback string
+}
+
+func (c fmVariantColor) code() string {
+	if output.TrueColorEnabled() {
+		return output.RGB(c.r, c.g, c.b)
+	}
+	return c.fallback
+}
+
+// fmVariantPalette colors variants by display order exactly as the Feature
+// Management app does: the Strato categorical chart colors
+// (Colors.Charts.Categorical.Color01-12) in order, the first variant Color01,
+// starting again at Color01 after the twelfth. Terminals are mostly dark, so
+// these are the dark-theme values.
+var fmVariantPalette = []fmVariantColor{
+	{0x00, 0x72, 0xf5, output.BrightBlue},    // Color01 blue
+	{0xe0, 0xe2, 0xe3, output.BrightWhite},   // Color02 near-white
+	{0x00, 0xa4, 0x6b, output.Green},         // Color03 green
+	{0xff, 0x41, 0xaf, output.BrightMagenta}, // Color04 magenta
+	{0x86, 0x8b, 0x8f, output.BrightBlack},   // Color05 grey
+	{0xc4, 0xad, 0x00, output.Yellow},        // Color06 ochre
+	{0x00, 0xaf, 0xbe, output.Cyan},          // Color07 teal
+	{0x9f, 0x81, 0xff, output.Magenta},       // Color08 violet
+	{0x4b, 0xb7, 0x00, output.BrightGreen},   // Color09 lime green
+	{0xaa, 0x67, 0x3f, output.Red},           // Color10 brown
+	{0x95, 0xc0, 0xff, output.BrightCyan},    // Color11 light blue
+	{0xff, 0x02, 0x44, output.BrightRed},     // Color12 red
+}
+
+// fmVariantColors gives each of a feature's variants its own color, so one
+// variant reads the same in the variant list, a flag's values and what a
+// stage serves.
+type fmVariantColors map[string]fmVariantColor
+
+func newFMVariantColors(variants []featuremanagement.Variant) fmVariantColors {
+	ordered := slices.Clone(variants)
+	slices.SortStableFunc(ordered, func(a, b featuremanagement.Variant) int {
+		return cmp.Compare(fmDisplayOrder(a), fmDisplayOrder(b))
+	})
+	colors := make(fmVariantColors, len(ordered))
+	for i, v := range ordered {
+		colors[v.Key] = fmVariantPalette[i%len(fmVariantPalette)]
+	}
+	return colors
+}
+
+func fmDisplayOrder(v featuremanagement.Variant) int {
+	if v.DisplayOrder == nil {
+		return 0
+	}
+	return *v.DisplayOrder
+}
+
+// paint pads key to width and colors it. Padding comes first so the escape
+// codes don't count toward the column; a key with no color stays plain.
+func (c fmVariantColors) paint(key string, width int) string {
+	s := fmt.Sprintf("%-*s", width, key)
+	if color, ok := c[key]; ok {
+		return output.Colorize(color.code(), s)
+	}
+	return s
+}
+
+// swatch is a dot in the variant's color and a space, like the app's color
+// chip, so every variant shows its color even where the color itself reads
+// as plain text (Color02 near-white, Color05 grey). Without colors (color
+// off, or a variant the feature does not declare) it is "", so plain output
+// is unchanged.
+func (c fmVariantColors) swatch(key string) string {
+	color, ok := c[key]
+	if !ok || !output.ColorEnabled() {
+		return ""
+	}
+	return output.Colorize(color.code(), "●") + " "
 }
 
 // flagVariantOrder lists a flag's variant keys in the feature's variant
